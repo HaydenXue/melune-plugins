@@ -136,31 +136,30 @@ module.exports = defineMelunePlugin({
     }
 
     function buildPassportQuery(session, bizTraceId) {
-      const params = new URLSearchParams({
-        passport_jssdk_version: '2.4.13',
-        passport_jssdk_type: 'normal',
-        is_from_ttaccountsdk: '1',
-        aid: '386088',
-        language: 'zh',
-        account_sdk_source: 'web',
-        p_js_v: '2.4.13',
-        p_js_t: 'pro',
-        p_zt: '3.3.5',
-        p_ver: '1.0.29',
-        request_host: 'app://resources',
-        p_bd: '1.0.0.41',
-        is_new_login: '1',
-        is_from_iesaccountsaas: '1',
-        device_platform: 'PC',
-        version_code: '3.5.2',
-        account_sdk_source_info: '00',
-        biz_trace_id: bizTraceId,
-        device_id: deviceProfile.deviceId,
-        install_id: deviceProfile.installId,
-        did: deviceProfile.deviceId,
-        iid: deviceProfile.installId,
-        msToken: session.msToken,
-      });
+      const params = new URLSearchParams();
+      params.set('passport_jssdk_version', '2.4.13');
+      params.set('passport_jssdk_type', 'normal');
+      params.set('is_from_ttaccountsdk', '1');
+      params.set('aid', '386088');
+      params.set('language', 'zh');
+      params.set('account_sdk_source', 'web');
+      params.set('p_js_v', '2.4.13');
+      params.set('p_js_t', 'pro');
+      params.set('p_zt', '3.3.5');
+      params.set('p_ver', '1.0.29');
+      params.set('request_host', 'app://resources');
+      params.set('p_bd', '1.0.0.41');
+      params.set('is_new_login', '1');
+      params.set('is_from_iesaccountsaas', '1');
+      params.set('device_platform', 'PC');
+      params.set('version_code', '3.5.2');
+      params.set('account_sdk_source_info', '00');
+      params.set('biz_trace_id', bizTraceId);
+      params.set('device_id', deviceProfile.deviceId);
+      params.set('install_id', deviceProfile.installId);
+      params.set('did', deviceProfile.deviceId);
+      params.set('iid', deviceProfile.installId);
+      params.set('msToken', session.msToken);
       return params.toString();
     }
 
@@ -1266,7 +1265,7 @@ module.exports = defineMelunePlugin({
                       },
                     ]
                   : qrState.statusText
-                    ? [{ type: 'note', text: qrState.statusText, tone: qrState.status === 'error' ? 'warning' : 'muted' }]
+                    ? [{ type: 'notice', text: qrState.statusText, tone: qrState.status === 'error' ? 'warning' : 'info' }]
                     : []),
                 {
                   type: 'button-row',

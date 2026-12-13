@@ -258,7 +258,7 @@
       "tagline": "纯端侧扫码同步个人歌单 · 分享短链直解 · 主搜索集成、4 并发导入与可选 qishui-api",
       "description": "统一 Apple Music 海报墙工作台：纯本地零登录直解汽水音乐 App 分享短链（歌单与单曲），内置汽水 × 抖音热播精选歌单开箱直听并支持 4 并发迁入弥音酷狗曲库；进阶玩家亦可在折叠设置中接入自建开源 qishui-api 解锁个人歌单与高品直连播流。",
       "entry": "index.js",
-      "sha256": "0a0e9597709dc347c21d5a34223ba5cd9c9845c93c9f831deb79fa29caac6eb7",
+      "sha256": "660b613e3f844a1c974489ce05ff9b921c65221406948cb8c200284228f77bbe",
       "minAppVersion": "2.8.3-beta.1",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qishui-music",
       "permissions": [
@@ -291,7 +291,7 @@
       "tagline": "微信 / QQ 双通道扫码登录 · 绿钻无损直连音源 · 官方巅峰榜、主搜索与 4 并发导入",
       "description": "纯端侧直连 QQ 音乐 musicu.fcg 接口：统一 Apple Music 海报墙工作台，开箱免登录浏览 QQ 音乐热歌榜/飙升榜/新歌榜并直接搜歌试听，支持粘贴任意 QQ 音乐歌单分享链接 4 并发迁入弥音，亦可折叠导入浏览器 Cookie 解锁个人歌单与高音质播流。",
       "entry": "index.js",
-      "sha256": "ea0c0ad13bbcaa7e44a91450cc2e921a335158f0bb3f19f4887bf99cff30cc83",
+      "sha256": "24150c8b462807f276e51c73cc324a8cd313b52af6ce0eb2a447ff4fafa059a7",
       "minAppVersion": "2.8.3-beta.1",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qq-music",
       "permissions": [

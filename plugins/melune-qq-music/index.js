@@ -1226,7 +1226,7 @@ module.exports = defineMelunePlugin({
                       },
                     ]
                   : qrState.statusText
-                    ? [{ type: 'note', text: qrState.statusText, tone: qrState.status === 'error' ? 'warning' : 'muted' }]
+                    ? [{ type: 'notice', text: qrState.statusText, tone: qrState.status === 'error' ? 'warning' : 'info' }]
                     : []),
                 {
                   type: 'button-row',
