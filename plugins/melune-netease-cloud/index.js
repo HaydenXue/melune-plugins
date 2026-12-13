@@ -1,8 +1,9 @@
-// melune-netease-cloud v1.0.0 (melune-ext/v1)
+// melune-netease-cloud v1.1.0 (melune-ext/v1)
 // On-device NetEase Cloud Music bridge plugin based on open-source NeteaseCloudMusicApiEnhanced EAPI protocol:
 // - Direct QR Code login (MUSIC_U cookie stored locally, zero relay server!) & manual MUSIC_U cookie login
 // - Full access to user's NetEase playlists (including Liked Songs & private playlists)
-// - 1-click playlist import into MELUNE / KuGou cloud playlists with accurate track matching
+// - Direct playlist track browsing & instant playback inside MELUNE (no forced migration needed!)
+// - 4-concurrency fast 1-click playlist import into MELUNE / KuGou cloud playlists with accurate track matching
 // - Logged-in NetEase high-quality / lossless FLAC audio source resolver (audio.resolver)
 
 module.exports = defineMelunePlugin({
@@ -36,6 +37,7 @@ module.exports = defineMelunePlugin({
     let manualCookieInput = '';
     let playlists = [];
     let loadingPlaylists = false;
+    let selectedPlaylist = null; // { id, name, coverUrl, trackCount, tracks: [], loading: boolean }
     let importing = {
       active: false,
       playlistName: '',
@@ -60,11 +62,23 @@ module.exports = defineMelunePlugin({
       return parts.join('; ');
     }
 
-    function extractMusicU(setCookies) {
-      if (!Array.isArray(setCookies)) return '';
-      for (const raw of setCookies) {
-        const m = /(?:^|;\s*)MUSIC_U=([^;\s]+)/i.exec(String(raw || ''));
-        if (m && m[1]) return m[1].trim();
+    function extractMusicU(sources) {
+      const list = Array.isArray(sources) ? sources : [sources];
+      for (const raw of list) {
+        const text = String(raw || '');
+        if (!text) continue;
+        // Handle both multi-header Set-Cookie entries and single semicolon/newline-joined cookie blobs
+        const segments = text.split(/[\r\n;]+/);
+        for (const seg of segments) {
+          const m = /^\s*MUSIC_U=([^;\s,]+)/i.exec(seg);
+          if (m && m[1] && m[1].trim().length >= 16) {
+            return m[1].trim();
+          }
+        }
+        const fallback = /MUSIC_U=([^;\s\r\n,]+)/i.exec(text);
+        if (fallback && fallback[1] && fallback[1].trim().length >= 16) {
+          return fallback[1].trim();
+        }
       }
       return '';
     }
@@ -83,7 +97,8 @@ module.exports = defineMelunePlugin({
         requestId: `${Date.now()}_${Math.floor(Math.random() * 10000)}`,
         ...(auth && auth.musicU ? { MUSIC_U: auth.musicU } : {}),
       };
-      const bodyObj = { ...payload, header: JSON.stringify(headerObj) };
+      // e_r: false guarantees plaintext JSON response (prevents encrypted binary bodies on VIP endpoints)
+      const bodyObj = { ...payload, e_r: false, header: JSON.stringify(headerObj) };
       const text = JSON.stringify(bodyObj);
       const message = `nobody${apiPath}use${text}md5forencrypt`;
       const digest = ctx.crypto.md5Hex(message);
@@ -111,10 +126,17 @@ module.exports = defineMelunePlugin({
       } catch {
         json = null;
       }
+      const headerCookies = [];
+      if (res && Array.isArray(res.setCookies)) {
+        headerCookies.push(...res.setCookies);
+      }
+      if (res && res.headers && typeof res.headers['set-cookie'] === 'string') {
+        headerCookies.push(res.headers['set-cookie']);
+      }
       return {
         status: res ? res.status : 0,
         json,
-        setCookies: (res && res.setCookies) || [],
+        setCookies: headerCookies,
       };
     }
 
@@ -162,6 +184,23 @@ module.exports = defineMelunePlugin({
       }
     }
 
+    function normalizeNcmTrack(raw) {
+      if (!raw || !raw.id || !raw.name) return null;
+      const artists = Array.isArray(raw.ar)
+        ? raw.ar.map((a) => String((a && a.name) || '').trim()).filter(Boolean)
+        : Array.isArray(raw.artists)
+          ? raw.artists.map((a) => String((a && a.name) || '').trim()).filter(Boolean)
+          : [];
+      return {
+        ncmId: String(raw.id),
+        title: String(raw.name || '').trim(),
+        artist: artists.join(' / ') || '未知歌手',
+        album: String(((raw.al && raw.al.name) || (raw.album && raw.album.name) || '')).trim(),
+        coverUrl: String(((raw.al && raw.al.picUrl) || '')).replace(/^http:\/\//i, 'https://'),
+        duration: Math.round(Number(raw.dt || raw.duration || 0) / 1000),
+      };
+    }
+
     async function fetchNeteasePlaylistTracks(playlistId) {
       const detailRes = await eapiPost('/api/v6/playlist/detail', {
         id: Number(playlistId),
@@ -175,6 +214,7 @@ module.exports = defineMelunePlugin({
       if (!trackIds.length) {
         return {
           name: String(pl.name || '网易云歌单'),
+          coverUrl: String(pl.coverImgUrl || '').replace(/^http:\/\//i, 'https://'),
           tracks: fallbackTracks.map(normalizeNcmTrack).filter(Boolean),
         };
       }
@@ -191,24 +231,83 @@ module.exports = defineMelunePlugin({
           if (norm) allTracks.push(norm);
         }
       }
-      return { name: String(pl.name || '网易云歌单'), tracks: allTracks };
+      return {
+        name: String(pl.name || '网易云歌单'),
+        coverUrl: String(pl.coverImgUrl || '').replace(/^http:\/\//i, 'https://'),
+        tracks: allTracks,
+      };
     }
 
-    function normalizeNcmTrack(raw) {
-      if (!raw || !raw.id || !raw.name) return null;
-      const artists = Array.isArray(raw.ar)
-        ? raw.ar.map((a) => String((a && a.name) || '').trim()).filter(Boolean)
-        : Array.isArray(raw.artists)
-          ? raw.artists.map((a) => String((a && a.name) || '').trim()).filter(Boolean)
-          : [];
-      return {
-        ncmId: String(raw.id),
-        title: String(raw.name || '').trim(),
-        artist: artists.join(' / ') || '未知歌手',
-        album: String(((raw.al && raw.al.name) || (raw.album && raw.album.name) || '')).trim(),
-        coverUrl: String(((raw.al && raw.al.picUrl) || '')).replace(/^http:\/\//i, 'https://'),
-        duration: Math.round(Number(raw.dt || raw.duration || 0) / 1000),
+    async function openNeteasePlaylist(playlistId, playlistName) {
+      const summary = playlists.find((p) => p.id === String(playlistId));
+      selectedPlaylist = {
+        id: String(playlistId),
+        name: playlistName || (summary && summary.name) || '网易云歌单',
+        coverUrl: (summary && summary.coverUrl) || '',
+        trackCount: (summary && summary.trackCount) || 0,
+        tracks: [],
+        loading: true,
       };
+      ctx.ui.refreshPanel();
+      try {
+        const res = await fetchNeteasePlaylistTracks(playlistId);
+        if (selectedPlaylist && selectedPlaylist.id === String(playlistId)) {
+          selectedPlaylist = {
+            ...selectedPlaylist,
+            name: res.name || selectedPlaylist.name,
+            coverUrl: res.coverUrl || selectedPlaylist.coverUrl,
+            trackCount: res.tracks.length,
+            tracks: res.tracks,
+            loading: false,
+          };
+        }
+      } catch (e) {
+        ctx.ui.toast(`加载网易云歌单失败：${(e && e.message) || '请稍后重试'}`);
+        if (selectedPlaylist && selectedPlaylist.id === String(playlistId)) {
+          selectedPlaylist = { ...selectedPlaylist, loading: false };
+        }
+      } finally {
+        ctx.ui.refreshPanel();
+      }
+    }
+
+    async function playNeteasePlaylistAt(startIndex) {
+      if (!selectedPlaylist || !selectedPlaylist.tracks.length) {
+        ctx.ui.toast('该歌单暂无可播放曲目');
+        return;
+      }
+      if (!ctx.player || typeof ctx.player.playTracks !== 'function') {
+        ctx.ui.toast('当前版本不支持插件直播，请升级弥音客户端');
+        return;
+      }
+      const safeIdx = Math.max(0, Math.min(selectedPlaylist.tracks.length - 1, Number(startIndex) || 0));
+      const target = selectedPlaylist.tracks[safeIdx];
+      let firstResolvedUrl = '';
+      try {
+        const direct = await resolveNeteaseTrackUrl(target.ncmId, prefs.level === 'lossless' ? 'flac' : '320');
+        if (direct && direct.url) {
+          firstResolvedUrl = direct.url;
+        }
+      } catch {
+        // Fallback to audio.resolver during playback
+      }
+
+      const queueSongs = selectedPlaylist.tracks.map((t, idx) => ({
+        id: `ncm_${t.ncmId}`,
+        hash: '',
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        coverUrl: t.coverUrl,
+        duration: t.duration,
+        ...(idx === safeIdx && firstResolvedUrl ? { resolvedUrl: firstResolvedUrl } : {}),
+      }));
+
+      await ctx.player.playTracks(queueSongs, safeIdx);
+      ctx.ui.haptic('light');
+      if (!firstResolvedUrl) {
+        ctx.ui.toast(`正在通过网易云音源解析《${target.title}》…`);
+      }
     }
 
     async function startQrLogin() {
@@ -248,7 +347,7 @@ module.exports = defineMelunePlugin({
               ctx.ui.refreshPanel();
             } else if (code === 803) {
               const cookieFromHeader = extractMusicU(chk.setCookies);
-              const cookieFromBody = extractMusicU([String((chk.json && chk.json.cookie) || '')]);
+              const cookieFromBody = extractMusicU((chk.json && chk.json.cookie) || '');
               const musicU = cookieFromHeader || cookieFromBody;
               stopQrPolling();
               if (!musicU) {
@@ -326,24 +425,43 @@ module.exports = defineMelunePlugin({
       };
       ctx.ui.refreshPanel();
       try {
-        const { name, tracks } = await fetchNeteasePlaylistTracks(playlistId);
+        const preloaded =
+          selectedPlaylist && selectedPlaylist.id === String(playlistId) && selectedPlaylist.tracks.length > 0
+            ? { name: selectedPlaylist.name, tracks: selectedPlaylist.tracks }
+            : await fetchNeteasePlaylistTracks(playlistId);
+        const { name, tracks } = preloaded;
         if (!tracks.length) throw new Error('该歌单中没有可导入曲目');
         importing.playlistName = name;
         importing.total = tracks.length;
-        importing.statusText = `已拉取 ${tracks.length} 首，正在匹配弥音曲库…`;
+        importing.statusText = `已拉取 ${tracks.length} 首，正在 4 并发匹配弥音曲库…`;
         ctx.ui.refreshPanel();
 
-        const matchedSongs = [];
-        for (let i = 0; i < tracks.length; i += 1) {
-          const hit = await matchToKugouSong(tracks[i]).catch(() => null);
-          if (hit) matchedSongs.push(hit);
-          importing.done = i + 1;
-          importing.matched = matchedSongs.length;
-          if (i % 5 === 0 || i === tracks.length - 1) {
-            importing.statusText = `正在匹配 ${i + 1}/${tracks.length}（已命中 ${matchedSongs.length} 首）`;
-            ctx.ui.refreshPanel();
+        // 4-concurrency worker pool preserving track order
+        const results = new Array(tracks.length).fill(null);
+        let cursor = 0;
+        let finished = 0;
+        let matchedCount = 0;
+        const workerCount = Math.min(4, tracks.length);
+        const runWorker = async () => {
+          while (true) {
+            const idx = cursor;
+            cursor += 1;
+            if (idx >= tracks.length) break;
+            const hit = await matchToKugouSong(tracks[idx]).catch(() => null);
+            results[idx] = hit;
+            finished += 1;
+            if (hit) matchedCount += 1;
+            importing.done = finished;
+            importing.matched = matchedCount;
+            if (finished % 4 === 0 || finished === tracks.length) {
+              importing.statusText = `正在匹配 ${finished}/${tracks.length}（已命中 ${matchedCount} 首）`;
+              ctx.ui.refreshPanel();
+            }
           }
-        }
+        };
+        await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+        const matchedSongs = results.filter(Boolean);
         if (!matchedSongs.length) {
           throw new Error('未能匹配到酷狗曲库曲目，请检查酷狗登录态');
         }
@@ -361,7 +479,13 @@ module.exports = defineMelunePlugin({
         }
         await ctx.kugou.refreshPlaylists();
         ctx.ui.haptic('success');
-        ctx.ui.toast(`已导入「${name}」：成功写入 ${matchedSongs.length}/${tracks.length} 首`);
+        const missed = tracks.length - matchedSongs.length;
+        ctx.ui.toast(
+          missed > 0
+            ? `已导入「${name}」：成功写入 ${matchedSongs.length}/${tracks.length} 首（${missed} 首未匹配）`
+            : `已导入「${name}」：全部 ${matchedSongs.length} 首匹配成功`,
+          3600,
+        );
       } catch (e) {
         ctx.ui.toast(`导入失败：${(e && e.message) || '未知错误'}`, 3500);
       } finally {
@@ -449,6 +573,28 @@ module.exports = defineMelunePlugin({
       label: '网易云音乐扩展源',
       async searchCandidates(song) {
         if (!prefs.enableAsAudioSource) return [];
+        const rawId = String((song && song.id) || '');
+        if (rawId.startsWith('ncm_')) {
+          const ncmId = rawId.slice(4);
+          if (/^\d+$/.test(ncmId)) {
+            return [
+              {
+                id: `external:netease-eapi:${ncmId}`,
+                channel: 'external',
+                channelLabel: auth.musicU ? '网易云登录源' : '网易云直连',
+                provider: 'custom',
+                sourcePlatform: 'netease',
+                externalId: ncmId,
+                title: song.title || '',
+                artist: song.artist || '',
+                album: song.album || '',
+                duration: song.duration || 0,
+                quality: prefs.level === 'lossless' ? 'flac' : '320',
+                score: 1,
+              },
+            ];
+          }
+        }
         return searchNeteaseDirect(song).catch(() => []);
       },
       async resolveCandidate(cand, quality) {
@@ -456,6 +602,14 @@ module.exports = defineMelunePlugin({
         return resolveNeteaseTrackUrl(cand.externalId, quality);
       },
       async resolveFallback(song, quality) {
+        const rawId = String((song && song.id) || '');
+        if (rawId.startsWith('ncm_')) {
+          const ncmId = rawId.slice(4);
+          if (/^\d+$/.test(ncmId)) {
+            const direct = await resolveNeteaseTrackUrl(ncmId, quality).catch(() => null);
+            if (direct && direct.url) return direct;
+          }
+        }
         if (!prefs.enableAsAudioSource || !auth.musicU) return null;
         const cands = await searchNeteaseDirect(song).catch(() => []);
         for (const c of cands.slice(0, 2)) {
@@ -558,7 +712,7 @@ module.exports = defineMelunePlugin({
                       {
                         type: 'hero-banner',
                         title: '连接网易云音乐',
-                        subtitle: '扫码登录后可读取你的私密/喜欢歌单并一键导入弥音，同时启用网易云高音质音源通道。',
+                        subtitle: '扫码登录后可直接展开播放你的网易云歌单，并支持 4 并发一键导入弥音酷狗曲库。',
                         badge: 'EAPI 直连',
                         tone: 'rose',
                         primaryAction: { label: '生成登录二维码', action: 'startQr' },
@@ -582,37 +736,85 @@ module.exports = defineMelunePlugin({
             });
           }
         } else if (safeTab === 'playlists') {
-          sections.push({
-            blocks: [
-              {
-                type: 'compact-header',
-                title: `${auth.nickname || '网易云'} 的歌单`,
-                subtitle: loadingPlaylists ? '正在拉取网易云歌单…' : `共 ${playlists.length} 个歌单 · 点击右侧可一键导入至弥音`,
-                primaryAction: { label: '刷新歌单', action: 'refreshPlaylists', loading: loadingPlaylists },
-              },
-              {
-                type: 'track-list',
-                title: '自建与收藏歌单',
-                emptyText: loadingPlaylists ? '加载中…' : '暂无歌单，请点击刷新',
-                items: playlists.map((pl) => ({
-                  id: pl.id,
-                  title: pl.name,
-                  artist: `${pl.trackCount} 首 · ${pl.isOwned ? '我创建的' : pl.creator || '收藏歌单'}`,
-                  coverUrl: pl.coverUrl,
-                  badge: pl.isOwned ? '自建' : '收藏',
-                  badgeTone: pl.isOwned ? 'accent' : 'muted',
-                  action: 'importPlaylist',
-                  payload: { id: pl.id, name: pl.name },
-                  secondaryAction: {
-                    label: '导入弥音',
-                    icon: 'wand',
-                    action: 'importPlaylist',
-                    payload: { id: pl.id, name: pl.name },
+          if (selectedPlaylist) {
+            sections.push({
+              blocks: [
+                {
+                  type: 'compact-header',
+                  title: selectedPlaylist.name,
+                  subtitle: selectedPlaylist.loading
+                    ? '正在读取歌单曲目…'
+                    : `共 ${selectedPlaylist.tracks.length} 首 · 点单曲可直接播放，或一键迁移至弥音歌单`,
+                  primaryAction: {
+                    label: '播放全部',
+                    action: 'playTrackAt',
+                    payload: { index: 0 },
+                    loading: selectedPlaylist.loading,
                   },
-                })),
-              },
-            ],
-          });
+                },
+                {
+                  type: 'button-row',
+                  buttons: [
+                    { id: 'ncmBackPls', label: '返回歌单列表', action: 'closePlaylist', variant: 'secondary' },
+                    {
+                      id: 'ncmImportCur',
+                      label: '导入至弥音酷狗歌单',
+                      action: 'importPlaylist',
+                      payload: { id: selectedPlaylist.id, name: selectedPlaylist.name },
+                      variant: 'primary',
+                    },
+                  ],
+                },
+                {
+                  type: 'track-list',
+                  title: '歌单曲目（点击直接播放）',
+                  emptyText: selectedPlaylist.loading ? '正在拉取网易云曲目…' : '该歌单暂无曲目',
+                  items: selectedPlaylist.tracks.slice(0, 150).map((t, idx) => ({
+                    id: t.ncmId,
+                    title: t.title,
+                    artist: [t.artist, t.album].filter(Boolean).join(' · '),
+                    coverUrl: t.coverUrl,
+                    badge: `${Math.floor(t.duration / 60)}:${String(t.duration % 60).padStart(2, '0')}`,
+                    badgeTone: 'muted',
+                    action: 'playTrackAt',
+                    payload: { index: idx },
+                  })),
+                },
+              ],
+            });
+          } else {
+            sections.push({
+              blocks: [
+                {
+                  type: 'compact-header',
+                  title: `${auth.nickname || '网易云'} 的歌单`,
+                  subtitle: loadingPlaylists ? '正在拉取网易云歌单…' : `共 ${playlists.length} 个歌单 · 点击歌单可直接展开试听，右侧一键导入`,
+                  primaryAction: { label: '刷新歌单', action: 'refreshPlaylists', loading: loadingPlaylists },
+                },
+                {
+                  type: 'track-list',
+                  title: '自建与收藏歌单',
+                  emptyText: loadingPlaylists ? '加载中…' : '暂无歌单，请点击刷新',
+                  items: playlists.map((pl) => ({
+                    id: pl.id,
+                    title: pl.name,
+                    artist: `${pl.trackCount} 首 · ${pl.isOwned ? '我创建的' : pl.creator || '收藏歌单'}`,
+                    coverUrl: pl.coverUrl,
+                    badge: pl.isOwned ? '自建' : '收藏',
+                    badgeTone: pl.isOwned ? 'accent' : 'muted',
+                    action: 'openPlaylist',
+                    payload: { id: pl.id, name: pl.name },
+                    secondaryAction: {
+                      label: '导入弥音',
+                      icon: 'wand',
+                      action: 'importPlaylist',
+                      payload: { id: pl.id, name: pl.name },
+                    },
+                  })),
+                },
+              ],
+            });
+          }
         } else {
           sections.push({
             title: '网易云音源扩展设置',
@@ -637,7 +839,7 @@ module.exports = defineMelunePlugin({
               {
                 type: 'notice',
                 tone: 'info',
-                text: '基于开源 NeteaseCloudMusicApiEnhanced EAPI 协议纯本地直连网易云接口，不经过任何第三方中转服务器。',
+                text: '基于开源 NeteaseCloudMusicApiEnhanced EAPI 协议纯本地直连网易云接口，支持歌单直播与 4 并发导入，不经过任何第三方中转服务器。',
               },
             ],
           });
@@ -645,7 +847,7 @@ module.exports = defineMelunePlugin({
 
         return {
           displayMode: 'page',
-          subtitle: '网易云音乐官方直连扩展 · 扫码登录 · 一键歌单迁移 · 个人登录态无损音源通道',
+          subtitle: '网易云音乐官方直连扩展 · 扫码登录 · 歌单直播 · 4 并发一键迁移',
           sections,
         };
       },
@@ -663,8 +865,8 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'loginWithCookie') {
           const raw = String((payload && payload.value) || '').trim();
-          const cleaned = raw.replace(/^MUSIC_U=/i, '').split(';')[0].trim();
-          if (cleaned.length < 20) {
+          const cleaned = extractMusicU(raw) || raw.replace(/^MUSIC_U=/i, '').split(';')[0].trim();
+          if (cleaned.length < 16) {
             ctx.ui.toast('请输入有效的 MUSIC_U Cookie 值');
             return;
           }
@@ -685,7 +887,21 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'refreshPlaylists') {
+          selectedPlaylist = null;
           await loadUserPlaylists();
+          return;
+        }
+        if (action === 'openPlaylist' && payload && payload.id) {
+          await openNeteasePlaylist(String(payload.id), String(payload.name || '网易云歌单'));
+          return;
+        }
+        if (action === 'closePlaylist') {
+          selectedPlaylist = null;
+          ctx.ui.refreshPanel();
+          return;
+        }
+        if (action === 'playTrackAt' && payload) {
+          await playNeteasePlaylistAt(Number(payload.index || 0));
           return;
         }
         if (action === 'importPlaylist' && payload && payload.id) {
@@ -696,6 +912,7 @@ module.exports = defineMelunePlugin({
           stopQrPolling();
           auth = { musicU: '', uid: '', nickname: '', avatar: '', vipType: 0 };
           playlists = [];
+          selectedPlaylist = null;
           qrState = { unikey: '', url: '', status: 'idle', statusText: '' };
           await ctx.storage.set(STORAGE_AUTH_KEY, auth);
           activeTab = 'login';
