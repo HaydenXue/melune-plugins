@@ -1,7 +1,7 @@
 {
   "protocol": "melune-ext/v1",
   "id": "melune-qq-music",
-  "name": "QQ 音乐源",
+  "name": "QQ音乐",
   "version": "1.0.0",
   "platforms": [
     "android",

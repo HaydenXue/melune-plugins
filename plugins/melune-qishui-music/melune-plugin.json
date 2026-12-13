@@ -1,7 +1,7 @@
 {
   "protocol": "melune-ext/v1",
   "id": "melune-qishui-music",
-  "name": "汽水音乐源",
+  "name": "汽水音乐",
   "version": "1.0.0",
   "platforms": [
     "android",
