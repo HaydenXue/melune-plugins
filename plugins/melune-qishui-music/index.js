@@ -1,14 +1,19 @@
-// melune-qishui-music v1.0.0 (melune-ext/v1)
+// melune-qishui-music v1.1.0 (melune-ext/v1)
 // On-device Qishui Music (汽水音乐 / Soda Music) bridge plugin:
 // - Unified Apple Music Poster-Wall Workbench (zero outer chrome boxes!)
-// - Zero-login on-device Qishui share link & shortlink parser (qishui.douyin.com/s/... & music.douyin.com/qishui/share/...)
-// - Built-in Douyin / Qishui trending poster wall + instant search + 4-concurrency import into MELUNE
-// - Optional self-hosted qishui-api endpoint & Cookie configuration for full Qishui search, personal playlists & decrypted streams
+// - Pure On-Device HTTP QR Login (ported from libresoda: persistent device_id/install_id + api.qishui.com passport) + Cookie fallback
+// - Syncs logged-in personal Qishui playlists (/luna/pc/me/playlist) + zero-login share link/shortlink parser
+// - Built-in Douyin / Qishui trending poster wall + registers MELUNE main Search Bar provider + 4-concurrency import
+// - Playback seamlessly bridges via MELUNE global lossless audio chain (zero 30s preview trap), with optional self-hosted qishui-api direct stream
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
     const STORAGE_SAVED_KEY = 'qishui.saved.v1';
     const STORAGE_PREFS_KEY = 'qishui.prefs.v1';
+    const STORAGE_AUTH_KEY = 'qishui.auth.v1';
+    const STORAGE_DEVICE_KEY = 'qishui.device.v1';
+    const QISHUI_API_BASE = 'https://api.qishui.com';
+    const QISHUI_PC_UA = 'LunaPC/3.0.0(290101097)';
     const MOBILE_UA =
       'Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1';
 
@@ -22,16 +27,62 @@ module.exports = defineMelunePlugin({
     ];
     const HOT_KEYWORDS = ['抖音热歌', '氛围感', 'DJ 舞曲', '周杰伦', '王菲', '夜车电音', '粤语翻唱', '治愈民谣'];
 
+    function randomDigits(len) {
+      let s = String(1 + Math.floor(Math.random() * 8));
+      while (s.length < len) s += String(Math.floor(Math.random() * 10));
+      return s;
+    }
+
+    function randomHex(len) {
+      const chars = '0123456789abcdef';
+      let out = '';
+      for (let i = 0; i < len; i += 1) out += chars[Math.floor(Math.random() * 16)];
+      return out;
+    }
+
+    function randomUuid() {
+      const h = randomHex(32);
+      return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+    }
+
+    function randomBase64Url(len) {
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+      let out = '';
+      for (let i = 0; i < len; i += 1) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    }
+
+    let deviceProfile = await ctx.storage.get(STORAGE_DEVICE_KEY, null);
+    if (!deviceProfile || !/^\d{16}$/.test(String(deviceProfile.deviceId || '')) || !/^\d{15}$/.test(String(deviceProfile.installId || ''))) {
+      deviceProfile = {
+        deviceId: randomDigits(16),
+        installId: randomDigits(15),
+        createdAt: Date.now(),
+      };
+      await ctx.storage.set(STORAGE_DEVICE_KEY, deviceProfile);
+    }
+
+    let auth = await ctx.storage.get(STORAGE_AUTH_KEY, {
+      cookie: '',
+      userId: '',
+      nickname: '',
+      isVip: false,
+    });
     let savedPlaylists = await ctx.storage.get(STORAGE_SAVED_KEY, []);
     let prefs = await ctx.storage.get(STORAGE_PREFS_KEY, {
       enableAsAudioSource: true,
       apiBase: '', // optional self-hosted guowenye/qishui-api base URL, e.g. http://192.168.1.10:3000
-      cookie: '', // optional sessionid cookie for custom qishui-api
+      cookie: '', // optional sessionid cookie
       quality: 'highest', // 'medium' | 'higher' | 'highest'
     });
+    if (!auth.cookie && prefs.cookie) {
+      auth = { ...auth, cookie: prefs.cookie };
+    }
 
     let activeTab = 'browse'; // 'browse' | 'search' | 'connect' | 'settings'
     let trendingCards = TRENDING_COLLECTIONS.map((c) => ({ ...c }));
+    let userPlaylists = [];
+    let loadingUserPlaylists = false;
     let apiRecommended = [];
     let selectedPlaylist = null;
     let searchQuery = '';
@@ -40,8 +91,323 @@ module.exports = defineMelunePlugin({
     let linkInput = '';
     let parsingLink = false;
     let apiBaseDraft = prefs.apiBase || '';
-    let cookieDraft = prefs.cookie || '';
+    let cookieDraft = auth.cookie || prefs.cookie || '';
+    let qrState = { imageUrl: '', value: '', status: 'idle', statusText: '' };
+    let qrPollGen = 0;
     let importing = { active: false, playlistName: '', done: 0, total: 0, matched: 0, statusText: '' };
+
+    function stopQrPolling() {
+      qrPollGen += 1;
+    }
+
+    function activeCookie() {
+      return String((auth && auth.cookie) || (prefs && prefs.cookie) || '').trim();
+    }
+
+    function collectSetCookies(res) {
+      const out = [];
+      if (res && Array.isArray(res.setCookies)) out.push(...res.setCookies);
+      if (res && res.headers && res.headers['set-cookie']) out.push(String(res.headers['set-cookie']));
+      return out;
+    }
+
+    function mergeCookieString(current, rawList) {
+      const skip = new Set(['path', 'domain', 'expires', 'max-age', 'samesite', 'secure', 'httponly']);
+      const map = new Map();
+      const ingest = (raw) => {
+        for (const part of String(raw || '').split(/[;,]/)) {
+          const idx = part.indexOf('=');
+          if (idx <= 0) continue;
+          const k = part.slice(0, idx).trim();
+          const v = part.slice(idx + 1).trim();
+          if (!k || !v || skip.has(k.toLowerCase())) continue;
+          map.set(k, v);
+        }
+      };
+      ingest(current);
+      for (const item of rawList || []) ingest(item);
+      return Array.from(map.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+    }
+
+    function hasQishuiSessionCookie(cookieStr) {
+      return /(?:^|;\s*)(?:sessionid|sessionid_ss|sid_guard|sid_tt)=[^;\s]+/i.test(String(cookieStr || ''));
+    }
+
+    function buildPassportQuery(session, bizTraceId) {
+      const params = new URLSearchParams({
+        passport_jssdk_version: '2.4.13',
+        passport_jssdk_type: 'normal',
+        is_from_ttaccountsdk: '1',
+        aid: '386088',
+        language: 'zh',
+        account_sdk_source: 'web',
+        p_js_v: '2.4.13',
+        p_js_t: 'pro',
+        p_zt: '3.3.5',
+        p_ver: '1.0.29',
+        request_host: 'app://resources',
+        p_bd: '1.0.0.41',
+        is_new_login: '1',
+        is_from_iesaccountsaas: '1',
+        device_platform: 'PC',
+        version_code: '3.5.2',
+        account_sdk_source_info: '00',
+        biz_trace_id: bizTraceId,
+        device_id: deviceProfile.deviceId,
+        install_id: deviceProfile.installId,
+        did: deviceProfile.deviceId,
+        iid: deviceProfile.installId,
+        msToken: session.msToken,
+      });
+      return params.toString();
+    }
+
+    async function requestQishuiPassport(session, path, formObj) {
+      const bizTraceId = randomHex(8);
+      const url = `${QISHUI_API_BASE}${path}?${buildPassportQuery(session, bizTraceId)}`;
+      const bodyStr = new URLSearchParams(formObj).toString();
+      const stub = ctx.crypto && typeof ctx.crypto.md5Hex === 'function'
+        ? String(ctx.crypto.md5Hex(bodyStr)).toUpperCase()
+        : '';
+      const headers = {
+        Accept: 'application/json, text/javascript',
+        'User-Agent': QISHUI_PC_UA,
+        'x-tt-passport-verify-portrait': session.portraitId,
+        'x-tt-passport-trace-id': bizTraceId,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      };
+      if (stub) headers['x-ss-stub'] = stub;
+      if (session.cookie) headers.Cookie = session.cookie;
+      const res = await ctx.http.request({
+        method: 'POST',
+        url,
+        headers,
+        body: bodyStr,
+        connectTimeoutMs: 7000,
+        readTimeoutMs: 12000,
+      });
+      session.cookie = mergeCookieString(session.cookie, collectSetCookies(res));
+      let json = null;
+      try {
+        json = res && res.body ? JSON.parse(res.body) : null;
+      } catch {
+        json = null;
+      }
+      return { status: res ? res.status : 0, json, cookie: session.cookie };
+    }
+
+    async function fetchQishuiProfileAndPlaylists() {
+      const cookie = activeCookie();
+      if (!cookie) return false;
+      loadingUserPlaylists = true;
+      ctx.ui.refreshPanel();
+      try {
+        const meRes = await ctx.http.request({
+          method: 'GET',
+          url: `${QISHUI_API_BASE}/luna/pc/me?aid=386088&device_platform=PC&version_code=3.5.2&device_id=${deviceProfile.deviceId}&install_id=${deviceProfile.installId}`,
+          headers: { 'User-Agent': QISHUI_PC_UA, Cookie: cookie, Accept: 'application/json' },
+          connectTimeoutMs: 6000,
+          readTimeoutMs: 10000,
+        });
+        const meJson = meRes && meRes.body ? JSON.parse(meRes.body) : null;
+        const myInfo = meJson && (meJson.my_info || (meJson.data && meJson.data.my_info));
+        if (myInfo && (myInfo.id || myInfo.nickname)) {
+          auth = {
+            cookie,
+            userId: String(myInfo.id || auth.userId || ''),
+            nickname: String(myInfo.nickname || auth.nickname || '汽水用户'),
+            isVip: Boolean(myInfo.is_vip || /vip/i.test(String(myInfo.vip_stage || ''))),
+          };
+          await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+        }
+
+        const plRes = await ctx.http.request({
+          method: 'GET',
+          url: `${QISHUI_API_BASE}/luna/pc/me/playlist?cursor=&count=50&aid=386088&device_platform=PC&version_code=3.5.2&device_id=${deviceProfile.deviceId}&install_id=${deviceProfile.installId}`,
+          headers: { 'User-Agent': QISHUI_PC_UA, Cookie: cookie, Accept: 'application/json' },
+          connectTimeoutMs: 6000,
+          readTimeoutMs: 12000,
+        });
+        const plJson = plRes && plRes.body ? JSON.parse(plRes.body) : null;
+        const rawList = (plJson && (plJson.playlists || (plJson.data && plJson.data.playlists))) || [];
+        if (Array.isArray(rawList) && rawList.length) {
+          userPlaylists = rawList
+            .map((item) => {
+              const pid = String((item && item.id) || '').trim();
+              if (!pid) return null;
+              const coverObj = item.url_cover || {};
+              const cover =
+                typeof coverObj === 'string'
+                  ? coverObj
+                  : Array.isArray(coverObj.urls) && coverObj.urls[0] && coverObj.uri
+                    ? `${coverObj.urls[0]}${coverObj.uri}~c5_300x300.jpg`
+                    : '';
+              return {
+                id: pid,
+                name: String(item.title || item.public_title || '汽水歌单').trim(),
+                trackCount: Number(item.count_tracks || (item.resource_cnt && item.resource_cnt.track_cnt) || 0),
+                coverUrl: cover,
+              };
+            })
+            .filter(Boolean);
+        }
+        return Boolean(auth.userId || userPlaylists.length);
+      } catch {
+        return false;
+      } finally {
+        loadingUserPlaylists = false;
+        ctx.ui.refreshPanel();
+      }
+    }
+
+    async function startQishuiQrLogin() {
+      stopQrPolling();
+      const myGen = qrPollGen;
+      qrState = { imageUrl: '', value: '', status: 'waiting', statusText: '正在向汽水通行证申请二维码…' };
+      ctx.ui.refreshPanel();
+      try {
+        const session = {
+          msToken: `${randomBase64Url(116)}==`,
+          portraitId: `${randomUuid()}.login`,
+          cookie: '',
+          isFrontier: false,
+          token: '',
+        };
+        const res = await requestQishuiPassport(session, '/passport/web/get_qrcode/', {
+          need_logo: 'false',
+          need_short_url: 'false',
+          service: QISHUI_API_BASE,
+          next: QISHUI_API_BASE,
+        });
+        const data = (res && res.json && res.json.data) || {};
+        const token = String(data.token || '').trim();
+        const qrImg = String(data.qrcode || '').trim();
+        const indexUrl = String(data.qrcode_index_url || '').trim();
+        if (!token || (!qrImg && !indexUrl)) {
+          throw new Error(String(data.description || '汽水二维码生成失败'));
+        }
+        session.token = token;
+        session.isFrontier = Boolean(data.is_frontier);
+        if (myGen !== qrPollGen) return;
+        qrState = {
+          imageUrl: qrImg.startsWith('data:image/') ? qrImg : '',
+          value: indexUrl,
+          status: 'waiting',
+          statusText: '请使用「抖音 App」或「汽水音乐 App」扫码授权登录',
+        };
+        ctx.ui.refreshPanel();
+
+        void (async () => {
+          for (let round = 0; round < 65; round += 1) {
+            await new Promise((r) => setTimeout(r, 2600));
+            if (myGen !== qrPollGen) return;
+            try {
+              const chk = await requestQishuiPassport(session, '/passport/web/check_qrconnect/', {
+                need_logo: 'false',
+                need_short_url: 'false',
+                is_frontier: session.isFrontier ? 'true' : 'false',
+                token: session.token,
+                is_new_login: '1',
+                next: QISHUI_API_BASE,
+              });
+              if (myGen !== qrPollGen) return;
+              const d = (chk && chk.json && chk.json.data) || {};
+              const errCode = Number(d.error_code || 0);
+              const rawStatus = String(d.status || '').toLowerCase();
+              if (errCode === 7) {
+                // Temporary rate-limit cooldown (5s, matching libresoda!)
+                await new Promise((r) => setTimeout(r, 5000));
+                continue;
+              }
+              if (errCode === 2046) {
+                qrState = {
+                  ...qrState,
+                  status: 'error',
+                  statusText: '当前设备触发汽水二次验证（2046），请在下方折叠区粘贴浏览器 Cookie 一步登录',
+                };
+                ctx.ui.refreshPanel();
+                return;
+              }
+              if (rawStatus === 'scanned' || rawStatus === '2') {
+                qrState = { ...qrState, status: 'scanned', statusText: '已扫码，请在手机端点击「确认登录」' };
+                ctx.ui.refreshPanel();
+                continue;
+              }
+              if (rawStatus === 'expired' || rawStatus === '5' || errCode === 2) {
+                qrState = { ...qrState, status: 'expired', statusText: '二维码已过期，请点击刷新' };
+                ctx.ui.refreshPanel();
+                return;
+              }
+              if (rawStatus === 'confirmed' || rawStatus === '3') {
+                const redir = String(d.redirect_url || '').trim();
+                if (redir && /^https?:\/\//i.test(redir)) {
+                  const rRes = await ctx.http.request({
+                    method: 'GET',
+                    url: redir,
+                    headers: { 'User-Agent': QISHUI_PC_UA, Cookie: session.cookie },
+                    followRedirects: true,
+                    connectTimeoutMs: 7000,
+                    readTimeoutMs: 12000,
+                  }).catch(() => null);
+                  if (rRes) session.cookie = mergeCookieString(session.cookie, collectSetCookies(rRes));
+                }
+                if (!hasQishuiSessionCookie(session.cookie)) {
+                  throw new Error('确认后未收到 sessionid Cookie，请使用下方 Cookie 登录兜底');
+                }
+                auth = { ...auth, cookie: session.cookie };
+                prefs = { ...prefs, cookie: session.cookie };
+                cookieDraft = session.cookie;
+                await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+                await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
+                stopQrPolling();
+                qrState = { imageUrl: '', value: '', status: 'idle', statusText: '' };
+                activeTab = 'browse';
+                ctx.ui.haptic('success');
+                ctx.ui.toast('汽水音乐扫码登录成功，正在同步个人歌单…');
+                await fetchQishuiProfileAndPlaylists();
+                return;
+              }
+            } catch (err) {
+              if (myGen === qrPollGen && err && err.message && /Cookie|兜底/.test(err.message)) {
+                qrState = { ...qrState, status: 'error', statusText: err.message };
+                ctx.ui.refreshPanel();
+                return;
+              }
+            }
+          }
+          if (myGen === qrPollGen) {
+            qrState = { ...qrState, status: 'expired', statusText: '扫码超时，请点击刷新二维码' };
+            ctx.ui.refreshPanel();
+          }
+        })();
+      } catch (e) {
+        if (myGen !== qrPollGen) return;
+        qrState = { imageUrl: '', value: '', status: 'error', statusText: `汽水二维码生成失败：${(e && e.message) || '请稍后重试'}` };
+        ctx.ui.refreshPanel();
+      }
+    }
+
+    async function resolveKugouUrlViaHost(bridgedSong, quality) {
+      if (!bridgedSong || !bridgedSong.hash || !ctx.kugou || typeof ctx.kugou.getSongUrl !== 'function') return null;
+      const res = await ctx.kugou.getSongUrl(bridgedSong.hash, quality || '320', {
+        albumId: bridgedSong.albumId,
+        albumAudioId: bridgedSong.mixSongId,
+      }).catch(() => null);
+      const body = res && res.body;
+      const urls = [];
+      if (body && Array.isArray(body.url)) urls.push(...body.url);
+      else if (body && typeof body.url === 'string') urls.push(body.url);
+      if (body && body.data && Array.isArray(body.data.url)) urls.push(...body.data.url);
+      else if (body && body.data && typeof body.data.url === 'string') urls.push(body.data.url);
+      const first = urls.find((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
+      if (!first) return null;
+      return {
+        url: first,
+        quality: /\.flac(?:\?|$)/i.test(first) ? 'flac' : quality || '320',
+      };
+    }
 
     function cleanApiBase() {
       return String((prefs && prefs.apiBase) || '').trim().replace(/\/+$/, '');
@@ -584,27 +950,70 @@ module.exports = defineMelunePlugin({
         const qId = rawId.slice(7);
         const custom = await resolveCustomQishuiPlayUrl(qId);
         if (custom && custom.url) return custom;
-        // Seamless KuGou bridge for zero-config Qishui playlist playback
+        // Seamless KuGou bridge for zero-config Qishui playlist playback (avoids 30s preview trap!)
         const bridged = await matchToKugouSong(song).catch(() => null);
-        if (bridged && bridged.hash && ctx.kugou && typeof ctx.kugou.resolveSongUrl === 'function') {
-          const urlRes = await ctx.kugou.resolveSongUrl(bridged, quality).catch(() => null);
-          if (urlRes && urlRes.url) return { ...urlRes, sourceTag: '汽水歌单 · 弥音桥接' };
+        const bridgedStream = await resolveKugouUrlViaHost(bridged, quality);
+        if (bridgedStream && bridgedStream.url) {
+          return { ...bridgedStream, sourceTag: '汽水歌单 · 弥音桥接' };
         }
         return null;
       },
     });
 
+    if (typeof ctx.registerSearchProvider === 'function') {
+      ctx.registerSearchProvider({
+        id: 'melune-qishui-music',
+        label: '汽水音乐',
+        badge: '汽水',
+        async search(query, page = 1, pageSize = 25) {
+          const kw = String(query || '').trim();
+          if (!kw) return { songs: [], total: 0 };
+          if (cleanApiBase()) {
+            const apiRes = await callCustomQishuiApi(`/search?q=${encodeURIComponent(kw)}`).catch(() => null);
+            const list = (apiRes && (apiRes.tracks || apiRes.data || apiRes.list)) || [];
+            if (Array.isArray(list) && list.length) {
+              const songs = list
+                .map(normalizeQishuiTrack)
+                .filter(Boolean)
+                .map((t) => ({
+                  id: `qishui_${t.qishuiId}`,
+                  hash: '',
+                  title: t.title,
+                  artist: t.artist,
+                  album: t.album || '',
+                  coverUrl: t.coverUrl || '',
+                  duration: t.duration || 0,
+                  sourcePluginId: 'melune-qishui-music',
+                  sourceTag: '汽水音乐',
+                }));
+              return { songs, total: songs.length };
+            }
+          }
+          const kgRes = await ctx.kugou.searchSongs(kw, page, pageSize).catch(() => ({ songs: [], total: 0 }));
+          const songs = ((kgRes && kgRes.songs) || []).map((s) => ({
+            ...s,
+            sourcePluginId: 'melune-qishui-music',
+            sourceTag: '汽水 · 弥音曲库',
+          }));
+          return { songs, total: Number((kgRes && kgRes.total) || songs.length) || songs.length };
+        },
+      });
+    }
+
     void hydrateTrendingCovers();
+    if (activeCookie()) void fetchQishuiProfileAndPlaylists();
 
     ctx.registerPanel({
       getBadge() {
         if (importing.active) return { text: `导入 ${importing.done}/${importing.total}`, tone: 'accent' };
+        if (activeCookie()) return { text: (auth && auth.nickname) || '已登录', tone: 'success' };
         if (cleanApiBase()) return { text: 'API 已连接', tone: 'success' };
         return { text: '免登录直读', tone: 'accent' };
       },
 
       render() {
         const hasCustomApi = Boolean(cleanApiBase());
+        const loggedIn = Boolean(activeCookie());
         const sections = [
           {
             blocks: [
@@ -616,7 +1025,7 @@ module.exports = defineMelunePlugin({
                 options: [
                   { id: 'browse', label: '发现与歌单' },
                   { id: 'search', label: '搜索' },
-                  { id: 'connect', label: '分享链接' },
+                  { id: 'connect', label: loggedIn ? '账号/链接' : '扫码/链接' },
                   { id: 'settings', label: '设置' },
                 ],
               },
@@ -677,6 +1086,33 @@ module.exports = defineMelunePlugin({
               ],
             });
           } else {
+            if (userPlaylists.length) {
+              sections.push({
+                blocks: [
+                  {
+                    type: 'compact-header',
+                    title: `${(auth && auth.nickname) || '我的'} 汽水歌单`,
+                    subtitle: `已同步 ${userPlaylists.length} 个个人歌单 · 播放无缝桥接弥音无损音源`,
+                    primaryAction: { label: '刷新', action: 'refreshUserPlaylists', loading: loadingUserPlaylists },
+                  },
+                  {
+                    type: 'media-grid',
+                    columns: 3,
+                    items: userPlaylists.slice(0, 12).map((pl) => ({
+                      id: pl.id,
+                      title: pl.name,
+                      subtitle: pl.trackCount ? `${pl.trackCount} 首` : '汽水歌单',
+                      badge: '我的',
+                      coverUrl: pl.coverUrl,
+                      placeholderColor: '#06b6d4',
+                      action: 'openQishuiPlaylistId',
+                      payload: { id: pl.id, name: pl.name },
+                    })),
+                  },
+                ],
+              });
+            }
+
             if (savedPlaylists.length) {
               sections.push({
                 blocks: [
@@ -789,19 +1225,63 @@ module.exports = defineMelunePlugin({
             ],
           });
         } else if (activeTab === 'connect') {
+          if (loggedIn) {
+            sections.push({
+              blocks: [
+                {
+                  type: 'hero-banner',
+                  title: (auth && auth.nickname) || '已登录汽水音乐',
+                  subtitle: auth && auth.isVip
+                    ? '汽水 VIP 已连接 · 已自动同步你的个人「我喜欢」与自建歌单，播放无缝桥接弥音无损音源。'
+                    : '已登录汽水账号 · 支持同步个人歌单与解析任意汽水分享链接。',
+                  badge: '已登录',
+                  tone: 'indigo',
+                  primaryAction: { label: '刷新个人歌单', action: 'refreshUserPlaylists' },
+                  secondaryAction: { label: '退出登录', action: 'logout' },
+                },
+              ],
+            });
+          } else {
+            sections.push({
+              blocks: [
+                {
+                  type: 'hero-banner',
+                  title: '汽水音乐扫码登录 · 同步我的歌单与分享直解',
+                  subtitle: '纯端侧对接汽水通行证扫码（使用抖音 / 汽水 App 扫屏），登录后自动同步个人歌单；播放默认桥接弥音无损音源，避开官方 30 秒试听墙。',
+                  badge: '纯端侧扫码',
+                  tone: 'indigo',
+                },
+                ...(qrState.imageUrl || qrState.value
+                  ? [
+                      {
+                        type: 'qr-card',
+                        id: 'qishuiQrLoginCard',
+                        value: qrState.value || '',
+                        imageUrl: qrState.imageUrl || undefined,
+                        title: '抖音 / 汽水音乐 App 扫码登录',
+                        statusText: qrState.statusText,
+                        subtitle: '如遇设备二次验证（2046），可在下方折叠区粘贴 Cookie 一步登录。',
+                        actionLabel: '刷新二维码',
+                        action: 'startQr',
+                      },
+                    ]
+                  : qrState.statusText
+                    ? [{ type: 'note', text: qrState.statusText, tone: qrState.status === 'error' ? 'warning' : 'muted' }]
+                    : []),
+                {
+                  type: 'button-row',
+                  buttons: [{ id: 'qsStartQr', label: '生成汽水扫码登录二维码', action: 'startQr', variant: 'primary' }],
+                },
+              ],
+            });
+          }
+
           sections.push({
             blocks: [
               {
-                type: 'hero-banner',
-                title: '汽水音乐分享链接直解',
-                subtitle: '纯本地零登录直解汽水音乐 App 分享的歌单短链（qishui.douyin.com/s/...）与单曲链接，展开即听并支持 4 并发导入弥音。',
-                badge: '零风控直解',
-                tone: 'indigo',
-              },
-              {
                 type: 'text-input',
                 id: 'qsLinkInput',
-                label: '粘贴汽水音乐歌单或单曲分享链接',
+                label: '免登录直解：粘贴汽水音乐歌单或单曲分享链接',
                 placeholder: '支持直接粘贴整段汽水音乐分享口令或 URL…',
                 value: linkInput,
                 action: 'openLink',
@@ -811,27 +1291,27 @@ module.exports = defineMelunePlugin({
               {
                 type: 'collapsible',
                 id: 'qsCustomApiFold',
-                title: hasCustomApi ? '已连接自建 qishui-api 服务' : '进阶：连接自建开源 qishui-api（可选）',
+                title: hasCustomApi ? '已连接自建 qishui-api · 或粘贴 Cookie 兜底' : '进阶：Cookie 兜底登录 / 自建 qishui-api 直连（可选）',
                 badge: hasCustomApi ? '已配置' : '可选',
                 blocks: [
                   {
                     type: 'text-input',
-                    id: 'qsApiBaseInput',
-                    label: 'qishui-api 服务地址（兼容 guowenye/qishui-api）',
-                    placeholder: '例如 http://192.168.1.10:3000（留空则使用纯本地模式）',
-                    value: apiBaseDraft,
-                    action: 'saveApiBase',
-                    submitLabel: '保存地址',
+                    id: 'qsCookieInput',
+                    label: '汽水音乐 Cookie / sessionid（可直接同步个人歌单）',
+                    placeholder: '粘贴含 sessionid / sid_tt 的汽水 Cookie',
+                    value: cookieDraft,
+                    action: 'saveCookie',
+                    submitLabel: '保存并同步',
                     clearable: true,
                   },
                   {
                     type: 'text-input',
-                    id: 'qsCookieInput',
-                    label: '汽水音乐 Cookie / sessionid（可选）',
-                    placeholder: '搭配自建 qishui-api 解锁个人歌单与高码率直链',
-                    value: cookieDraft,
-                    action: 'saveCookie',
-                    submitLabel: '保存 Cookie',
+                    id: 'qsApiBaseInput',
+                    label: '自建开源 qishui-api 地址（直出汽水原流，可选）',
+                    placeholder: '例如 http://192.168.1.10:3000（留空则走纯本地无损桥接）',
+                    value: apiBaseDraft,
+                    action: 'saveApiBase',
+                    submitLabel: '保存地址',
                     clearable: true,
                   },
                 ],
@@ -876,6 +1356,29 @@ module.exports = defineMelunePlugin({
       async onAction(action, payload) {
         if (action === 'switchTab' && payload && payload.value) {
           activeTab = String(payload.value);
+          if (activeTab !== 'connect') stopQrPolling();
+          ctx.ui.refreshPanel();
+          return;
+        }
+        if (action === 'startQr') {
+          await startQishuiQrLogin();
+          return;
+        }
+        if (action === 'refreshUserPlaylists') {
+          const ok = await fetchQishuiProfileAndPlaylists();
+          if (!ok) ctx.ui.toast('未拉取到汽水个人歌单，请检查登录态或 Cookie');
+          return;
+        }
+        if (action === 'logout') {
+          stopQrPolling();
+          auth = { cookie: '', userId: '', nickname: '', isVip: false };
+          prefs = { ...prefs, cookie: '' };
+          cookieDraft = '';
+          userPlaylists = [];
+          qrState = { imageUrl: '', value: '', status: 'idle', statusText: '' };
+          await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+          await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
+          ctx.ui.toast('已退出汽水音乐登录');
           ctx.ui.refreshPanel();
           return;
         }
@@ -957,9 +1460,18 @@ module.exports = defineMelunePlugin({
           const val = String((payload && payload.value) || '').trim();
           cookieDraft = val;
           prefs = { ...prefs, cookie: val };
+          auth = { ...auth, cookie: val };
           await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
-          ctx.ui.toast(val ? '已保存汽水 Cookie' : '已清空汽水 Cookie');
-          ctx.ui.refreshPanel();
+          await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+          if (val) {
+            ctx.ui.toast('已保存汽水 Cookie，正在同步个人歌单…');
+            activeTab = 'browse';
+            await fetchQishuiProfileAndPlaylists();
+          } else {
+            userPlaylists = [];
+            ctx.ui.toast('已清空汽水 Cookie');
+            ctx.ui.refreshPanel();
+          }
           return;
         }
         if (action === 'clearCustomApi') {

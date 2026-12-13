@@ -19,9 +19,9 @@
 | 名称 | 插件 ID | 版本 | 适配平台 | 简介 |
 | :--- | :--- | :---: | :---: | :--- |
 | **弥音接力** | [`melune-connect`](plugins/melune-connect) | `v2.0.0` | Android & PC | 局域网跨端无缝接力（零延迟进度对齐、扫码直连、反向遥控、歌单与听歌档案同步） |
-| **网易云源** | [`melune-netease-cloud`](plugins/melune-netease-cloud) | `v1.3.0` | Android & PC | Apple Music 海报墙工作台：免登录搜歌/榜单/分享链接与 UID 直读、PC 通道扫码（type: 3）、MUSIC_U Cookie 登录与无损换源 |
-| **QQ音乐源** | [`melune-qq-music`](plugins/melune-qq-music) | `v1.0.0` | Android & PC | Apple Music 海报墙工作台：免登录官方巅峰榜/搜歌/分享歌单直读与 4 并发入库，支持 Cookie 登录与高品/FLAC 换源 |
-| **汽水音乐源** | [`melune-qishui-music`](plugins/melune-qishui-music) | `v1.0.0` | Android & PC | Apple Music 海报墙工作台：端侧免配置解析汽水分享短链与抖音热榜、4 并发入库，可选自建 `qishui-api` 直连 |
+| **网易云源** | [`melune-netease-cloud`](plugins/melune-netease-cloud) | `v1.4.0` | Android & PC | Apple Music 海报墙工作台：主搜索集成、免登录搜歌/榜单/分享链接与 UID 直读、PC 通道扫码（type: 3）、MUSIC_U Cookie 登录与无损换源 |
+| **QQ音乐** | [`melune-qq-music`](plugins/melune-qq-music) | `v1.1.0` | Android & PC | Apple Music 海报墙工作台：微信/QQ 双通道扫码登录、绿钻 FLAC/320K 直连音源、主搜索集成、巅峰榜与分享歌单 4 并发导入 |
+| **汽水音乐** | [`melune-qishui-music`](plugins/melune-qishui-music) | `v1.1.0` | Android & PC | Apple Music 海报墙工作台：纯端侧扫码同步个人歌单、分享短链直解、主搜索集成、无损桥接与可选自建 `qishui-api` |
 | **音源解灰** | [`melune-smart-unblock`](plugins/melune-smart-unblock) | `v2.0.0` | Android & PC | 多音源并行评分、Range 验活、智能换源与单曲锁定 |
 | **歌曲下载** | [`melune-song-download`](plugins/melune-song-download) | `v1.2.0` | Android & PC | 64 KB 流式 MP3 ID3v2.3 / FLAC Vorbis 元数据、专辑封面与逐字歌词内嵌写入（零大文件 OOM） |
 | **歌词净化** | [`melune-lyric-cleaner`](plugins/melune-lyric-cleaner) | `v1.2.0` | Android & PC | 自动剔除歌词首尾作词、作曲、编曲、混音与平台版权水印，还原纯净逐字歌词 |

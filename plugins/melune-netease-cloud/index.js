@@ -1,10 +1,10 @@
-// melune-netease-cloud v1.3.0 (melune-ext/v1)
+// melune-netease-cloud v1.4.0 (melune-ext/v1)
 // Redesigned Apple Music Poster-Wall Workbench for NetEase Cloud Music:
 // - Chrome-free layout with 3-col Apple Music media-grid cover wall (Personal + Official Charts)
-// - Built-in zero-login NetEase search & instant playback
+// - Built-in zero-login NetEase search + registers MELUNE main Search Bar provider
 // - Zero-login Playlist / Profile Share Link & UID direct reader + 4-concurrency importer
 // - Collapsible PC Desktop QR Login (type: 3 + persistent 52-hex deviceId) & MUSIC_U Cookie Login
-// - Logged-in NetEase high-quality / lossless FLAC audio.resolver
+// - Direct NetEase high-quality / lossless FLAC audio.resolver
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
@@ -733,7 +733,7 @@ module.exports = defineMelunePlugin({
             if (direct && direct.url) return direct;
           }
         }
-        if (!prefs.enableAsAudioSource || !auth.musicU) return null;
+        if (!prefs.enableAsAudioSource) return null;
         const cands = await searchNeteaseDirect(song).catch(() => []);
         for (const c of cands.slice(0, 2)) {
           const resolved = await resolveNeteaseTrackUrl(c.externalId, quality);
@@ -742,6 +742,39 @@ module.exports = defineMelunePlugin({
         return null;
       },
     });
+
+    if (typeof ctx.registerSearchProvider === 'function') {
+      ctx.registerSearchProvider({
+        id: 'melune-netease-cloud',
+        label: '网易云源',
+        badge: 'NCM',
+        async search(query, page = 1, pageSize = 30) {
+          const kw = String(query || '').trim();
+          if (!kw) return { songs: [], total: 0 };
+          const limit = Math.max(1, Math.min(50, Number(pageSize) || 30));
+          const offset = Math.max(0, (Math.max(1, Number(page) || 1) - 1) * limit);
+          const res = await eapiPost('/api/cloudsearch/pc', { s: kw, type: 1, limit, offset });
+          const rawList =
+            (res && res.json && res.json.result && Array.isArray(res.json.result.songs) && res.json.result.songs) || [];
+          const total = Number((res && res.json && res.json.result && res.json.result.songCount) || rawList.length) || 0;
+          const songs = rawList
+            .map(normalizeNcmTrack)
+            .filter(Boolean)
+            .map((t) => ({
+              id: `ncm_${t.ncmId}`,
+              hash: '',
+              title: t.title,
+              artist: t.artist,
+              album: t.album || '',
+              coverUrl: t.coverUrl || '',
+              duration: t.duration || 0,
+              sourcePluginId: 'melune-netease-cloud',
+              sourceTag: '网易云源',
+            }));
+          return { songs, total };
+        },
+      });
+    }
 
     void hydrateChartCovers();
     if ((auth && auth.musicU && auth.uid) || (publicProfile && publicProfile.uid)) {
