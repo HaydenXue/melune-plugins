@@ -8,17 +8,22 @@
 本仓库是面向 **[弥音 · MELUNE（Android & Windows PC 桌面端）](https://github.com/HaydenXue/puretone)** 的官方社区精选扩展仓库。主程序核心保持纯净合规，所有扩展均支持**独立热更新（不随软件发版而受限）**、强制 **SHA-256 校验** 与隔离沙箱运行。
 
 > **双端同仓零冲突分流**：
-> - **Android 手机 / 平板端** 自动拉取 [`melune-registry.json`](melune-registry.json)（收录全部 9 款扩展）。
-> - **Windows PC 桌面端** 自动拉取 [`melune-desktop-registry.json`](melune-desktop-registry.json)（仅收录 4 款纯跨平台扩展；本地音乐与高并发下载已在 PC 端以纯 Rust 原生能力内置，避免冗余与移动端专属能力冲突）。
+> - **Android 手机 / 平板端** 自动拉取 [`melune-registry.json`](melune-registry.json)（收录全部 13 款扩展）。
+> - **Windows PC 桌面端** 自动拉取 [`melune-desktop-registry.json`](melune-desktop-registry.json)（收录 9 款纯跨平台扩展：含弥音接力、网易云/QQ音乐/汽水音乐三端音源、歌曲下载、音源解灰等）。
 > - 每次推送新版插件并通过校验后，CI 自动刷新全球 CDN 缓存；弥音内可一键无损热更新，升级软件本体也绝不覆盖你的已装插件与本地数据。
 
 ---
 
-## 🧩 精选 9 款官方扩展
+## 🧩 精选 13 款官方扩展
 
 | 名称 | 插件 ID | 版本 | 适配平台 | 简介 |
 | :--- | :--- | :---: | :---: | :--- |
-| **音源解灰** | [`melune-smart-unblock`](plugins/melune-smart-unblock) | `v1.3.0` | Android & PC | 酷我 320k / 酷狗同曲异版 / JOOX / B站音频四通道并行评分、Range 验活与单曲锁定 |
+| **弥音接力** | [`melune-connect`](plugins/melune-connect) | `v2.0.0` | Android & PC | 局域网跨端无缝接力（零延迟进度对齐、扫码直连、反向遥控、歌单与听歌档案同步） |
+| **网易云源** | [`melune-netease-cloud`](plugins/melune-netease-cloud) | `v1.3.0` | Android & PC | Apple Music 海报墙工作台：免登录搜歌/榜单/分享链接与 UID 直读、PC 通道扫码（type: 3）、MUSIC_U Cookie 登录与无损换源 |
+| **QQ音乐源** | [`melune-qq-music`](plugins/melune-qq-music) | `v1.0.0` | Android & PC | Apple Music 海报墙工作台：免登录官方巅峰榜/搜歌/分享歌单直读与 4 并发入库，支持 Cookie 登录与高品/FLAC 换源 |
+| **汽水音乐源** | [`melune-qishui-music`](plugins/melune-qishui-music) | `v1.0.0` | Android & PC | Apple Music 海报墙工作台：端侧免配置解析汽水分享短链与抖音热榜、4 并发入库，可选自建 `qishui-api` 直连 |
+| **音源解灰** | [`melune-smart-unblock`](plugins/melune-smart-unblock) | `v2.0.0` | Android & PC | 多音源并行评分、Range 验活、智能换源与单曲锁定 |
+| **歌曲下载** | [`melune-song-download`](plugins/melune-song-download) | `v1.2.0` | Android & PC | 64 KB 流式 MP3 ID3v2.3 / FLAC Vorbis 元数据、专辑封面与逐字歌词内嵌写入（零大文件 OOM） |
 | **歌词净化** | [`melune-lyric-cleaner`](plugins/melune-lyric-cleaner) | `v1.2.0` | Android & PC | 自动剔除歌词首尾作词、作曲、编曲、混音与平台版权水印，还原纯净逐字歌词 |
 | **每日签到** | [`melune-daily-checkin`](plugins/melune-daily-checkin) | `v1.2.0` | Android & PC | 一键领取每日畅听与特权升级，自动同步云端全月打卡日历，支持多账号轮签 |
 | **自动组队** | [`melune-team-vip`](plugins/melune-team-vip) | `v1.2.0` | Android & PC | 改编自 `oneday5799/auto-team-vip` (MIT)：开箱全自动建队、匹配 3 人车队瓜分 VIP，支持自建 v2 Worker |
@@ -26,7 +31,6 @@
 | **封面视界** | [`melune-folia`](plugins/melune-folia) | `v3.1.0` | Android | 竖版球面蜂窝歌手墙 + 横屏 3 档沉浸视觉舞台（沉浸工作台 / 2D 封面矩阵 / 零闪烁 3D 封面墙） |
 | **本地音乐** | [`melune-local-music`](plugins/melune-local-music) | `v2.5.0` | Android | MediaStore + SAF 无损本地扫描播放、内嵌封面读取与主流 Android ROM 通话/语音录音全链路强过滤 |
 | **歌单导入** | [`melune-playlist-import`](plugins/melune-playlist-import) | `v2.0.1` | Android | 三步极简外部歌单迁入引擎，支持最高 2,000 首网易云 / QQ 歌单分页拉取与批量入库 |
-| **歌曲下载** | [`melune-song-download`](plugins/melune-song-download) | `v1.1.0` | Android | 64 KB 流式 MP3 ID3v2.3 / FLAC Vorbis 元数据、专辑封面与逐字歌词内嵌写入（零大文件 OOM） |
 
 ---
 

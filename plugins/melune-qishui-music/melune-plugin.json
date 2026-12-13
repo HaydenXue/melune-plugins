@@ -1,0 +1,32 @@
+{
+  "protocol": "melune-ext/v1",
+  "id": "melune-qishui-music",
+  "name": "汽水音乐源",
+  "version": "1.0.0",
+  "platforms": [
+    "android",
+    "desktop"
+  ],
+  "author": "Hayden Xue (@HaydenXue)",
+  "license": "MIT",
+  "category": "audio",
+  "icon": "qishui",
+  "featured": true,
+  "presentation": "page",
+  "entrySurface": "library",
+  "tagline": "汽水歌单/单曲分享链接免登录直解 · 抖音热歌海报墙 · 4 并发导入与可选 qishui-api",
+  "description": "统一 Apple Music 海报墙工作台：纯本地零登录直解汽水音乐 App 分享短链（歌单与单曲），内置汽水 × 抖音热播精选歌单开箱直听并支持 4 并发迁入弥音酷狗曲库；进阶玩家亦可在折叠设置中接入自建开源 qishui-api 解锁个人歌单与高品直连播流。",
+  "entry": "index.js",
+  "sha256": "78fd0be5c52bc6e08efbfede64391ed3603ee7f8f3bb1b5131431bf6c23c29d9",
+  "minAppVersion": "2.8.3-beta.1",
+  "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qishui-music",
+  "permissions": [
+    "network",
+    "storage",
+    "kugou.api",
+    "kugou.playlist",
+    "audio.resolver",
+    "player.control",
+    "ui.panel"
+  ]
+}

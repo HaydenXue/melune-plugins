@@ -13,6 +13,8 @@ const DESKTOP_REGISTRY_PATH = path.join(ROOT, 'melune-desktop-registry.json');
 const DESKTOP_CURATED_IDS = [
   'melune-connect',
   'melune-netease-cloud',
+  'melune-qq-music',
+  'melune-qishui-music',
   'melune-song-download',
   'melune-smart-unblock',
   'melune-lyric-cleaner',
@@ -87,7 +89,7 @@ const desktopRegistry = {
   id: 'haydenxue-melune-desktop-plugins',
   name: '弥音 · MELUNE PC 桌面官方扩展源',
   maintainer: 'Hayden Xue (@HaydenXue)',
-  description: '面向 MELUNE PC 桌面版（melune-ext/v1）的独立桌面扩展清单：含弥音接力、网易云源、歌曲下载、音源解灰等跨平台官方插件，全部附带 SHA-256 强制校验。',
+  description: '面向 MELUNE PC 桌面版（melune-ext/v1）的独立桌面扩展清单：含弥音接力、网易云 / QQ 音乐 / 汽水音乐音源、歌曲下载、音源解灰等跨平台官方插件，全部附带 SHA-256 强制校验。',
   homepage: 'https://github.com/HaydenXue/melune-plugins',
   updatedAt: new Date().toISOString().slice(0, 10),
   plugins: desktopPlugins,
