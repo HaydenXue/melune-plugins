@@ -5,7 +5,7 @@
   "maintainer": "Hayden Xue (@HaydenXue)",
   "description": "面向 MELUNE v2.5.0+（melune-ext/v1）的独立开源扩展仓库，全部插件均附带强制 SHA-256 校验。",
   "homepage": "https://github.com/HaydenXue/melune-plugins",
-  "updatedAt": "2026-12-10",
+  "updatedAt": "2026-12-13",
   "plugins": [
     {
       "protocol": "melune-ext/v1",
@@ -179,6 +179,38 @@
     },
     {
       "protocol": "melune-ext/v1",
+      "id": "melune-netease-cloud",
+      "name": "网易云源",
+      "version": "1.0.0",
+      "platforms": [
+        "android",
+        "desktop"
+      ],
+      "author": "Hayden Xue (@HaydenXue)",
+      "license": "MIT",
+      "category": "audio",
+      "icon": "cloud",
+      "featured": true,
+      "presentation": "page",
+      "entrySurface": "library",
+      "tagline": "网易云扫码登录 · 私密/喜欢歌单一键导入弥音 · 登录态无损音源通道",
+      "description": "基于开源 NeteaseCloudMusicApiEnhanced EAPI 协议纯本地直连：支持网易云 App 扫码与 Cookie 登录、读取个人全部自建与收藏歌单并一键迁移至弥音，同时作为网易云高音质/无损音源通道服务解灰与换源。",
+      "entry": "index.js",
+      "sha256": "dcd8ff28883ea75416913acceeb2ace058a82e4657cae4d268f7c183860aa619",
+      "minAppVersion": "2.8.3-beta.1",
+      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-netease-cloud",
+      "permissions": [
+        "network",
+        "storage",
+        "kugou.api",
+        "kugou.playlist",
+        "audio.resolver",
+        "ui.panel"
+      ],
+      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-netease-cloud/index.js"
+    },
+    {
+      "protocol": "melune-ext/v1",
       "id": "melune-playlist-import",
       "name": "歌单导入",
       "version": "2.0.1",
@@ -210,18 +242,22 @@
       "protocol": "melune-ext/v1",
       "id": "melune-smart-unblock",
       "name": "音源解灰",
-      "version": "1.3.0",
+      "version": "2.0.0",
+      "platforms": [
+        "android",
+        "desktop"
+      ],
       "author": "Hayden Xue (@HaydenXue)",
       "license": "MIT",
       "category": "audio",
       "icon": "sparkles",
       "featured": true,
       "presentation": "sheet",
-      "tagline": "灰歌与试听自动匹配四通道完整高清音源",
-      "description": "遇到版权灰歌或 60 秒试听时，自动并行检索酷我 320k、酷狗同曲异版、JOOX 与 B 站音频并支持单曲锁定。",
+      "tagline": "严格歌手与时长核验 · 酷狗异版/网易云/酷我/咪咕多源无损解灰",
+      "description": "v2.0 全新精准引擎：强制歌手词边界与时长硬核验，彻底过滤翻唱/Live/变速错歌；内置酷狗异版、网易云、酷我、咪咕、JOOX 与 B 站原版 6 通道并支持单曲锁定。",
       "entry": "index.js",
-      "sha256": "206cf35cfcd8295d4ca57474e82fe6f55ef63d0789f12052d9cf611bfe2d2ae0",
-      "minAppVersion": "2.5.0",
+      "sha256": "43de9519ab76025f5314e426c92019a525db5f87bbc0b61c29c34996082b14a5",
+      "minAppVersion": "2.8.0",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-smart-unblock",
       "permissions": [
         "network",
@@ -236,7 +272,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-song-download",
       "name": "歌曲下载",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "platforms": [
         "android",
         "desktop"
@@ -251,7 +287,7 @@
       "tagline": "原声音质流式下载 · ID3v2/FLAC 封面歌词内嵌 · 双语 .lrc 与解灰联动",
       "description": "移植自 EchoMusic 歌曲下载器核心能力：支持单曲、正在播放及歌单勾选多选下载（1–4 并发 FIFO 调度与随时暂停/恢复），原生端流式写入 MP3 (ID3v2.3) 与 FLAC 专辑封面及歌词标签、自动导出双语 .lrc 歌词、联动音源解灰，默认保存至公开目录 Music/MELUNE 并支持系统文件管理器（SAF）自选目录。",
       "entry": "index.js",
-      "sha256": "b6a2716967748b2332bc41ba7828ca6ddf7699498a8392e03e927390bedacae8",
+      "sha256": "c4fee13c96af08c26e27abf0428c70820b71e8f5dccb088775ea719c5b39b709",
       "minAppVersion": "2.7.0-beta.4",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-song-download",
       "permissions": [

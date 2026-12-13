@@ -1,10 +1,10 @@
 /**
- * melune-song-download (歌曲下载) — v1.1.0
+ * melune-song-download (歌曲下载) — v1.2.0
  *
  * Ported from echo-music-download v2.4.5 into melune-ext/v1 with Android native streaming I/O:
  * - Full-screen 3-tab UI ('正在下载' | '已下载' | '下载设置')
  * - 1-4 concurrent FIFO queue with single/global pause, resume, retry & cancel
- * - Host SongActionSheet & PlaylistDetailView explicit multi-select download triggers (no accidental 1-click full-playlist bulk queue)
+ * - Preserves full lossless hashes (hash320 / hashFlac / hashHigh) + Hi-Res / FLAC priority via /v6/priv_url
  * - Native streaming MP3 (ID3v2.3) / FLAC (Vorbis Comment + Picture) cover & lyrics embedding + bilingual .lrc export
  */
 
@@ -16,6 +16,7 @@ const QUALITY_LABELS = {
   '128': '128k',
   '320': '320k',
   flac: 'FLAC',
+  high: 'Hi-Res',
 };
 
 const STATE_TEXT = {
@@ -30,7 +31,7 @@ const STATE_TEXT = {
 };
 
 function normalizeQuality(q) {
-  if (q === '128' || q === '320' || q === 'flac') return q;
+  if (q === '128' || q === '320' || q === 'flac' || q === 'high') return q;
   return 'flac';
 }
 
@@ -63,7 +64,7 @@ function inferExt(url, quality) {
   if (cleanUrl.endsWith('.wav')) return 'wav';
   if (cleanUrl.endsWith('.aac')) return 'aac';
   if (cleanUrl.endsWith('.mp3')) return 'mp3';
-  return quality === 'flac' ? 'flac' : 'mp3';
+  return quality === 'flac' || quality === 'high' ? 'flac' : 'mp3';
 }
 
 function buildSongKey(song) {
@@ -260,6 +261,9 @@ module.exports = defineMelunePlugin({
           song: {
             id: s.id || k,
             hash: s.hash || '',
+            hash320: s.hash320 || '',
+            hashFlac: s.hashFlac || '',
+            hashHigh: s.hashHigh || '',
             title: s.title || '未知歌曲',
             artist: s.artist || '未知歌手',
             album: s.album || '',
@@ -267,6 +271,8 @@ module.exports = defineMelunePlugin({
             duration: Number(s.duration || 0),
             albumId: s.albumId,
             mixSongId: s.mixSongId,
+            isGray: Boolean(s.isGray),
+            privilege: s.privilege,
           },
           playlistName: playlistName ? String(playlistName).trim() : '',
           state: 'queued',
@@ -278,7 +284,7 @@ module.exports = defineMelunePlugin({
           savedPath: '',
           contentUri: '',
           bytesWritten: 0,
-          ext: prefs.quality === 'flac' ? 'FLAC' : 'MP3',
+          ext: prefs.quality === 'flac' || prefs.quality === 'high' ? 'FLAC' : 'MP3',
           createdAt: Date.now(),
         });
         added += 1;
@@ -505,7 +511,8 @@ module.exports = defineMelunePlugin({
                   items: [
                     { id: 'q-128', label: '标准 128k', active: prefs.quality === '128', action: 'setQuality', payload: { quality: '128' } },
                     { id: 'q-320', label: '高品 320k', active: prefs.quality === '320', action: 'setQuality', payload: { quality: '320' } },
-                    { id: 'q-flac', label: '无损 FLAC 优先', active: prefs.quality === 'flac', action: 'setQuality', payload: { quality: 'flac' } },
+                    { id: 'q-flac', label: '无损 FLAC', active: prefs.quality === 'flac', action: 'setQuality', payload: { quality: 'flac' } },
+                    { id: 'q-high', label: 'Hi-Res 母带', active: prefs.quality === 'high', action: 'setQuality', payload: { quality: 'high' } },
                   ],
                 },
                 {

@@ -1,0 +1,31 @@
+{
+  "protocol": "melune-ext/v1",
+  "id": "melune-netease-cloud",
+  "name": "网易云源",
+  "version": "1.0.0",
+  "platforms": [
+    "android",
+    "desktop"
+  ],
+  "author": "Hayden Xue (@HaydenXue)",
+  "license": "MIT",
+  "category": "audio",
+  "icon": "cloud",
+  "featured": true,
+  "presentation": "page",
+  "entrySurface": "library",
+  "tagline": "网易云扫码登录 · 私密/喜欢歌单一键导入弥音 · 登录态无损音源通道",
+  "description": "基于开源 NeteaseCloudMusicApiEnhanced EAPI 协议纯本地直连：支持网易云 App 扫码与 Cookie 登录、读取个人全部自建与收藏歌单并一键迁移至弥音，同时作为网易云高音质/无损音源通道服务解灰与换源。",
+  "entry": "index.js",
+  "sha256": "dcd8ff28883ea75416913acceeb2ace058a82e4657cae4d268f7c183860aa619",
+  "minAppVersion": "2.8.3-beta.1",
+  "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-netease-cloud",
+  "permissions": [
+    "network",
+    "storage",
+    "kugou.api",
+    "kugou.playlist",
+    "audio.resolver",
+    "ui.panel"
+  ]
+}
