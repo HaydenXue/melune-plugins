@@ -2,7 +2,7 @@
   "protocol": "melune-ext/v1",
   "id": "melune-netease-cloud",
   "name": "网易云源",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "platforms": [
     "android",
     "desktop"
@@ -14,10 +14,10 @@
   "featured": true,
   "presentation": "page",
   "entrySurface": "library",
-  "tagline": "网易云扫码登录 · 歌单直接展开播放 · 4并发极速导入弥音 · 登录态无损音源",
-  "description": "基于开源 NeteaseCloudMusicApiEnhanced EAPI 协议纯本地直连：支持网易云 App 扫码与 Cookie 登录、展开个人自建与收藏歌单直接高音质/无损播放、4 并发一键迁移歌单至酷狗曲库，并作为网易云音源通道服务解灰与换源。",
+  "tagline": "PC通道扫码 · 免登录链接/UID直读 · 歌单直听与4并发导入 · 网易云无损音源",
+  "description": "基于开源 NeteaseCloudMusicApiEnhanced EAPI PC 协议纯本地直连：升级独立随机设备指纹与 type:3 PC 扫码通道，新增免登录粘贴网易云歌单/个人主页链接或 UID 零风控直读，支持 Cookie 登录、歌单展开高音质直听、4 并发一键迁移至酷狗曲库，以及解灰/换源音源通道。",
   "entry": "index.js",
-  "sha256": "f70f847510f0be818d4ea4bb2cbbd3b05dc959e2e938c06d9fe19583594ec014",
+  "sha256": "5e015a21889ebf544ddbca13fd5290ba179cc158c42926df3fc8f28602cb2aef",
   "minAppVersion": "2.8.3-beta.1",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-netease-cloud",
   "permissions": [

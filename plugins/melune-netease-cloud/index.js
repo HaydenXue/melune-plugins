@@ -1,18 +1,42 @@
-// melune-netease-cloud v1.1.0 (melune-ext/v1)
-// On-device NetEase Cloud Music bridge plugin based on open-source NeteaseCloudMusicApiEnhanced EAPI protocol:
-// - Direct QR Code login (MUSIC_U cookie stored locally, zero relay server!) & manual MUSIC_U cookie login
-// - Full access to user's NetEase playlists (including Liked Songs & private playlists)
-// - Direct playlist track browsing & instant playback inside MELUNE (no forced migration needed!)
-// - 4-concurrency fast 1-click playlist import into MELUNE / KuGou cloud playlists with accurate track matching
+// melune-netease-cloud v1.2.0 (melune-ext/v1)
+// On-device NetEase Cloud Music bridge plugin based on NeteaseCloudMusicApiEnhanced EAPI PC protocol:
+// - Upgraded PC Desktop QR Login (type: 3 + persistent unique 52-hex deviceId + NMTID cookie)
+// - Zero-login NetEase Playlist Share Link / User Profile Link / UID direct reader & 4-concurrency importer
+// - Full MUSIC_U Cookie login (accepts bare value or raw browser Cookie header)
+// - Direct playlist track browsing & instant playback inside MELUNE
 // - Logged-in NetEase high-quality / lossless FLAC audio source resolver (audio.resolver)
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
     const STORAGE_AUTH_KEY = 'ncm.auth.v1';
     const STORAGE_PREFS_KEY = 'ncm.prefs.v1';
+    const STORAGE_DEVICE_KEY = 'ncm.device.v2';
+    const STORAGE_PUBLIC_KEY = 'ncm.public.v1';
     const EAPI_KEY = 'e82ckenh8dichen8';
-    const NCM_UA =
-      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 NeteaseMusic/9.1.65';
+    const NCM_PC_APPVER = '3.0.18.203152';
+    const NCM_PC_VERSIONCODE = '3001800';
+    const NCM_PC_OSVER = 'Microsoft-Windows-10-Professional-build-22631-64bit';
+    const NCM_PC_UA =
+      'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.0.18.203152';
+
+    function randomHex(len, upper) {
+      const chars = upper ? '0123456789ABCDEF' : '0123456789abcdef';
+      let out = '';
+      for (let i = 0; i < len; i += 1) {
+        out += chars[Math.floor(Math.random() * 16)];
+      }
+      return out;
+    }
+
+    let deviceProfile = await ctx.storage.get(STORAGE_DEVICE_KEY, null);
+    if (!deviceProfile || !/^[0-9A-F]{32,64}$/.test(String(deviceProfile.deviceId || ''))) {
+      deviceProfile = {
+        deviceId: randomHex(52, true),
+        nmtid: randomHex(32, false),
+        createdAt: Date.now(),
+      };
+      await ctx.storage.set(STORAGE_DEVICE_KEY, deviceProfile);
+    }
 
     let auth = await ctx.storage.get(STORAGE_AUTH_KEY, {
       musicU: '',
@@ -21,20 +45,27 @@ module.exports = defineMelunePlugin({
       avatar: '',
       vipType: 0,
     });
+    let publicProfile = await ctx.storage.get(STORAGE_PUBLIC_KEY, {
+      uid: '',
+      nickname: '',
+    });
     let prefs = await ctx.storage.get(STORAGE_PREFS_KEY, {
       enableAsAudioSource: true,
       level: 'lossless', // 'standard' | 'exhigh' | 'lossless'
     });
 
-    let activeTab = 'playlists'; // 'playlists' | 'login' | 'settings'
+    const hasReadableAccount = () => Boolean((auth && auth.musicU) || (publicProfile && publicProfile.uid));
+    let activeTab = hasReadableAccount() ? 'playlists' : 'login'; // 'playlists' | 'link' | 'login' | 'settings'
     let qrState = {
       unikey: '',
       url: '',
-      status: 'idle', // 'idle' | 'waiting' | 'scanned' | 'expired' | 'success'
+      status: 'idle', // 'idle' | 'waiting' | 'scanned' | 'expired' | 'blocked' | 'success'
       statusText: '',
     };
     let qrPollTimer = null;
     let manualCookieInput = '';
+    let linkInput = '';
+    let parsingLink = false;
     let playlists = [];
     let loadingPlaylists = false;
     let selectedPlaylist = null; // { id, name, coverUrl, trackCount, tracks: [], loading: boolean }
@@ -55,7 +86,14 @@ module.exports = defineMelunePlugin({
     }
 
     function buildCookieHeader() {
-      const parts = ['os=android', 'appver=9.1.65', 'channel=xiaomi', 'osver=14'];
+      const parts = [
+        'os=pc',
+        `appver=${NCM_PC_APPVER}`,
+        'channel=netease',
+        `osver=${NCM_PC_OSVER}`,
+        `deviceId=${deviceProfile.deviceId}`,
+        `NMTID=${deviceProfile.nmtid}`,
+      ];
       if (auth && auth.musicU) {
         parts.push(`MUSIC_U=${auth.musicU}`);
       }
@@ -67,7 +105,6 @@ module.exports = defineMelunePlugin({
       for (const raw of list) {
         const text = String(raw || '');
         if (!text) continue;
-        // Handle both multi-header Set-Cookie entries and single semicolon/newline-joined cookie blobs
         const segments = text.split(/[\r\n;]+/);
         for (const seg of segments) {
           const m = /^\s*MUSIC_U=([^;\s,]+)/i.exec(seg);
@@ -87,17 +124,18 @@ module.exports = defineMelunePlugin({
       if (!ctx.crypto || typeof ctx.crypto.md5Hex !== 'function' || typeof ctx.crypto.aes128EcbHex !== 'function') {
         throw new Error('当前客户端版本不支持 EAPI 加密引擎，请更新至 v2.8.3-beta.1 及以上');
       }
+      const seq = String(Math.floor(Math.random() * 1000)).padStart(4, '0');
       const headerObj = {
-        osver: '14',
-        deviceId: 'melune-ncm-bridge',
-        appver: '9.1.65',
-        versioncode: '9001065',
-        os: 'android',
-        channel: 'xiaomi',
-        requestId: `${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+        osver: NCM_PC_OSVER,
+        deviceId: deviceProfile.deviceId,
+        os: 'pc',
+        appver: NCM_PC_APPVER,
+        versioncode: NCM_PC_VERSIONCODE,
+        channel: 'netease',
+        requestId: `${Date.now()}_${seq}`,
         ...(auth && auth.musicU ? { MUSIC_U: auth.musicU } : {}),
       };
-      // e_r: false guarantees plaintext JSON response (prevents encrypted binary bodies on VIP endpoints)
+      // e_r: false guarantees plaintext JSON response
       const bodyObj = { ...payload, e_r: false, header: JSON.stringify(headerObj) };
       const text = JSON.stringify(bodyObj);
       const message = `nobody${apiPath}use${text}md5forencrypt`;
@@ -110,8 +148,8 @@ module.exports = defineMelunePlugin({
         method: 'POST',
         url: eapiUrl,
         headers: {
-          'User-Agent': NCM_UA,
-          Referer: 'https://music.163.com/',
+          'User-Agent': NCM_PC_UA,
+          Referer: 'https://music.163.com',
           'Content-Type': 'application/x-www-form-urlencoded',
           Cookie: buildCookieHeader(),
         },
@@ -156,13 +194,14 @@ module.exports = defineMelunePlugin({
       return true;
     }
 
-    async function loadUserPlaylists() {
-      if (!auth || !auth.uid) return;
+    async function loadUserPlaylists(targetUidOverride) {
+      const targetUid = String(targetUidOverride || (auth && auth.uid) || (publicProfile && publicProfile.uid) || '').trim();
+      if (!targetUid) return false;
       loadingPlaylists = true;
       ctx.ui.refreshPanel();
       try {
         const res = await eapiPost('/api/user/playlist', {
-          uid: Number(auth.uid),
+          uid: Number(targetUid),
           limit: 80,
           offset: 0,
           includeVideo: false,
@@ -174,10 +213,18 @@ module.exports = defineMelunePlugin({
           coverUrl: String(pl.coverImgUrl || '').replace(/^http:\/\//i, 'https://'),
           trackCount: Number(pl.trackCount || 0),
           creator: String((pl.creator && pl.creator.nickname) || ''),
-          isOwned: String((pl.creator && pl.creator.userId) || '') === String(auth.uid),
+          isOwned: String((pl.creator && pl.creator.userId) || '') === String(targetUid),
         }));
+        if (!auth.musicU && list.length > 0) {
+          const owned = list.find((pl) => String((pl.creator && pl.creator.userId) || '') === String(targetUid));
+          const nick = String((owned && owned.creator && owned.creator.nickname) || publicProfile.nickname || `UID ${targetUid}`);
+          publicProfile = { uid: targetUid, nickname: nick };
+          await ctx.storage.set(STORAGE_PUBLIC_KEY, publicProfile);
+        }
+        return list.length > 0;
       } catch (e) {
         ctx.ui.toast(`拉取网易云歌单失败：${(e && e.message) || '请检查网络'}`);
+        return false;
       } finally {
         loadingPlaylists = false;
         ctx.ui.refreshPanel();
@@ -208,7 +255,7 @@ module.exports = defineMelunePlugin({
         s: 0,
       });
       const pl = detailRes && detailRes.json && detailRes.json.playlist;
-      if (!pl) throw new Error('无法读取该网易云歌单详情');
+      if (!pl) throw new Error('无法读取该网易云歌单详情（请确认歌单未设为隐私）');
       const trackIds = Array.isArray(pl.trackIds) ? pl.trackIds.map((t) => Number(t && t.id)).filter(Boolean) : [];
       const fallbackTracks = Array.isArray(pl.tracks) ? pl.tracks : [];
       if (!trackIds.length) {
@@ -248,6 +295,7 @@ module.exports = defineMelunePlugin({
         tracks: [],
         loading: true,
       };
+      activeTab = 'playlists';
       ctx.ui.refreshPanel();
       try {
         const res = await fetchNeteasePlaylistTracks(playlistId);
@@ -267,6 +315,126 @@ module.exports = defineMelunePlugin({
           selectedPlaylist = { ...selectedPlaylist, loading: false };
         }
       } finally {
+        ctx.ui.refreshPanel();
+      }
+    }
+
+    async function expandShortUrlIfNeeded(rawText) {
+      const text = String(rawText || '').trim();
+      const shortMatch = /https?:\/\/(?:163cn\.tv|163cn\.link)\/[A-Za-z0-9_-]+/i.exec(text);
+      if (!shortMatch) return text;
+      try {
+        const res = await ctx.http.request({
+          method: 'GET',
+          url: shortMatch[0],
+          headers: { 'User-Agent': NCM_PC_UA },
+          connectTimeoutMs: 6000,
+          readTimeoutMs: 8000,
+        });
+        const loc =
+          (res && res.finalUrl) ||
+          (res && res.headers && (res.headers.location || res.headers.Location)) ||
+          '';
+        const bodyUrl =
+          res && typeof res.body === 'string'
+            ? (res.body.match(/https?:\/\/(?:y\.)?music\.163\.com\/[^\s"'<>]+/i) || [])[0] || ''
+            : '';
+        return `${text} ${loc} ${bodyUrl}`.trim();
+      } catch {
+        return text;
+      }
+    }
+
+    async function handlePublicLinkOrUidSubmit(rawValue) {
+      const initial = String(rawValue || '').trim();
+      if (!initial) {
+        ctx.ui.toast('请粘贴网易云歌单分享链接、个人主页链接或数字 UID');
+        return;
+      }
+      parsingLink = true;
+      ctx.ui.refreshPanel();
+      try {
+        const expanded = await expandShortUrlIfNeeded(initial);
+
+        // 1. Explicit Playlist URL
+        const plMatch =
+          /playlist(?:\?[^#\s]*?id=|\/)(\d+)/i.exec(expanded) ||
+          /my\/m\/music\/playlist\?id=(\d+)/i.exec(expanded);
+        if (plMatch && plMatch[1]) {
+          linkInput = '';
+          ctx.ui.haptic('light');
+          await openNeteasePlaylist(plMatch[1], '网易云分享歌单');
+          return;
+        }
+
+        // 2. Explicit User Profile URL
+        const userMatch =
+          /user(?:\/home)?\?[^#\s]*?id=(\d+)/i.exec(expanded) ||
+          /user\/(\d+)/i.exec(expanded);
+        if (userMatch && userMatch[1]) {
+          linkInput = '';
+          const uid = userMatch[1];
+          selectedPlaylist = null;
+          activeTab = 'playlists';
+          const ok = await loadUserPlaylists(uid);
+          if (ok) {
+            ctx.ui.haptic('success');
+            ctx.ui.toast(`已免登录读取 ${publicProfile.nickname || `UID ${uid}`} 的 ${playlists.length} 个公开歌单`);
+          } else {
+            ctx.ui.toast('未读取到公开歌单，请确认该账号未关闭公开歌单展示');
+          }
+          return;
+        }
+
+        // 3. Pure numeric input -> try Playlist Detail first if >= 8 digits, else User UID (with automatic cross-fallback!)
+        const pureDigits = /^\d{4,}$/.exec(expanded);
+        if (pureDigits) {
+          const numId = pureDigits[0];
+          const tryAsPlaylistFirst = numId.length >= 9;
+          if (tryAsPlaylistFirst) {
+            try {
+              const res = await fetchNeteasePlaylistTracks(numId);
+              if (res && res.tracks.length > 0) {
+                linkInput = '';
+                selectedPlaylist = {
+                  id: numId,
+                  name: res.name || '网易云歌单',
+                  coverUrl: res.coverUrl || '',
+                  trackCount: res.tracks.length,
+                  tracks: res.tracks,
+                  loading: false,
+                };
+                activeTab = 'playlists';
+                ctx.ui.haptic('success');
+                ctx.ui.toast(`已打开歌单「${res.name}」（共 ${res.tracks.length} 首）`);
+                ctx.ui.refreshPanel();
+                return;
+              }
+            } catch {
+              // Fall through to UID lookup
+            }
+          }
+          selectedPlaylist = null;
+          activeTab = 'playlists';
+          const okUid = await loadUserPlaylists(numId);
+          if (okUid) {
+            linkInput = '';
+            ctx.ui.haptic('success');
+            ctx.ui.toast(`已免登录读取 UID ${numId} 的 ${playlists.length} 个公开歌单`);
+            return;
+          }
+          if (!tryAsPlaylistFirst) {
+            await openNeteasePlaylist(numId, '网易云歌单');
+            linkInput = '';
+            return;
+          }
+          ctx.ui.toast('未能识别该数字对应的歌单或用户公开歌单');
+          return;
+        }
+
+        ctx.ui.toast('未识别到网易云歌单链接或 UID，请在网易云点击「分享 → 复制链接」后粘贴');
+      } finally {
+        parsingLink = false;
         ctx.ui.refreshPanel();
       }
     }
@@ -312,30 +480,42 @@ module.exports = defineMelunePlugin({
 
     async function startQrLogin() {
       stopQrPolling();
-      qrState = { unikey: '', url: '', status: 'waiting', statusText: '正在生成网易云登录二维码…' };
+      qrState = { unikey: '', url: '', status: 'waiting', statusText: '正在通过 PC 桌面通道生成安全二维码…' };
       activeTab = 'login';
       ctx.ui.refreshPanel();
       try {
-        const keyRes = await eapiPost('/api/login/qrcode/unikey', { type: 1 });
+        // Upgraded NeteaseCloudMusicApiEnhanced PC channel (type: 3) + persistent per-device hex deviceId
+        const keyRes = await eapiPost('/api/login/qrcode/unikey', { type: 3 });
+        const keyCode = Number((keyRes && keyRes.json && keyRes.json.code) || 0);
         const unikey = String((keyRes && keyRes.json && keyRes.json.unikey) || '').trim();
-        if (!unikey) throw new Error('获取二维码凭证失败');
+        if (keyCode === -462 || keyCode === 8821) {
+          qrState = {
+            unikey: '',
+            url: '',
+            status: 'blocked',
+            statusText: `网易云风控拦截 (${keyCode})：请切换上方「免登录直读」或粘贴 MUSIC_U Cookie 登录`,
+          };
+          ctx.ui.refreshPanel();
+          return;
+        }
+        if (!unikey) throw new Error((keyRes && keyRes.json && keyRes.json.message) || '获取二维码凭证失败');
         qrState = {
           unikey,
           url: `https://music.163.com/login?codekey=${unikey}`,
           status: 'waiting',
-          statusText: '请使用网易云音乐 App 扫码确认登录',
+          statusText: 'PC 通道已就绪 · 建议用手机摄像头直接扫电脑/另一台设备屏幕',
         };
         ctx.ui.refreshPanel();
 
         qrPollTimer = setInterval(async () => {
-          if (!qrState.unikey || qrState.status === 'success' || qrState.status === 'expired') {
+          if (!qrState.unikey || qrState.status === 'success' || qrState.status === 'expired' || qrState.status === 'blocked') {
             stopQrPolling();
             return;
           }
           try {
             const chk = await eapiPost('/api/login/qrcode/client/login', {
               key: qrState.unikey,
-              type: 1,
+              type: 3,
             });
             const code = Number((chk && chk.json && chk.json.code) || 0);
             if (code === 800) {
@@ -343,7 +523,20 @@ module.exports = defineMelunePlugin({
               stopQrPolling();
               ctx.ui.refreshPanel();
             } else if (code === 802) {
-              qrState = { ...qrState, status: 'scanned', statusText: '已扫码，请在网易云 App 点击确认登录' };
+              const nick = String((chk && chk.json && chk.json.nickname) || '').trim();
+              qrState = {
+                ...qrState,
+                status: 'scanned',
+                statusText: nick ? `已扫码（${nick}），请在网易云 App 点击确认` : '已扫码，请在网易云 App 点击确认登录',
+              };
+              ctx.ui.refreshPanel();
+            } else if (code === -462 || code === 8821) {
+              qrState = {
+                ...qrState,
+                status: 'blocked',
+                statusText: `网易云 App 触发环境校验 (${code})，建议使用「免登录直读」或 Cookie 登录`,
+              };
+              stopQrPolling();
               ctx.ui.refreshPanel();
             } else if (code === 803) {
               const cookieFromHeader = extractMusicU(chk.setCookies);
@@ -367,7 +560,7 @@ module.exports = defineMelunePlugin({
           } catch {
             // transient poll error ignored
           }
-        }, 2400);
+        }, 2500);
       } catch (e) {
         qrState = { unikey: '', url: '', status: 'expired', statusText: `二维码生成失败：${(e && e.message) || '网络异常'}` };
         ctx.ui.refreshPanel();
@@ -620,7 +813,7 @@ module.exports = defineMelunePlugin({
       },
     });
 
-    if (auth && auth.musicU && auth.uid) {
+    if ((auth && auth.musicU && auth.uid) || (publicProfile && publicProfile.uid)) {
       void loadUserPlaylists();
     }
 
@@ -628,12 +821,15 @@ module.exports = defineMelunePlugin({
       getBadge() {
         if (importing.active) return { text: `导入 ${importing.done}/${importing.total}`, tone: 'accent' };
         if (auth && auth.musicU) return { text: auth.nickname || '已登录', tone: 'success' };
+        if (publicProfile && publicProfile.uid) return { text: publicProfile.nickname || '已绑定 UID', tone: 'accent' };
         return { text: '未登录', tone: 'muted' };
       },
 
       render() {
         const loggedIn = Boolean(auth && auth.musicU);
-        const safeTab = !loggedIn && activeTab === 'playlists' ? 'login' : activeTab;
+        const hasPublic = Boolean(publicProfile && publicProfile.uid);
+        const canShowPlaylists = loggedIn || hasPublic || Boolean(selectedPlaylist);
+        const safeTab = !canShowPlaylists && activeTab === 'playlists' ? 'link' : activeTab;
 
         const sections = [
           {
@@ -644,9 +840,10 @@ module.exports = defineMelunePlugin({
                 value: safeTab,
                 action: 'switchTab',
                 options: [
-                  { id: 'playlists', label: '我的歌单', badge: playlists.length ? String(playlists.length) : undefined },
-                  { id: 'login', label: loggedIn ? '账号状态' : '扫码登录' },
-                  { id: 'settings', label: '音源设置' },
+                  { id: 'playlists', label: '歌单', badge: playlists.length ? String(playlists.length) : undefined },
+                  { id: 'link', label: '免登录直读' },
+                  { id: 'login', label: loggedIn ? '账号' : '扫码/Cookie' },
+                  { id: 'settings', label: '设置' },
                 ],
               },
             ],
@@ -667,7 +864,45 @@ module.exports = defineMelunePlugin({
           });
         }
 
-        if (safeTab === 'login') {
+        if (safeTab === 'link') {
+          sections.push({
+            title: '免登录直读网易云歌单 / 个人主页（零风控）',
+            blocks: [
+              {
+                type: 'hero-banner',
+                title: '粘贴链接即可听歌与导入',
+                subtitle: '无需登录网易云账号，彻底避开扫码风控！支持粘贴任意网易云歌单分享链接、个人主页分享链接、短链或纯数字 UID。',
+                badge: '零风控直连',
+                tone: 'indigo',
+              },
+              {
+                type: 'text-input',
+                id: 'ncmPublicLinkInput',
+                label: '歌单链接 / 个人主页链接 / 数字 UID',
+                placeholder: '例如 https://music.163.com/playlist?id=... 或你的网易云 UID',
+                value: linkInput,
+                action: 'openPublicLink',
+                submitLabel: parsingLink ? '解析中…' : '立即读取',
+              },
+              ...(hasPublic
+                ? [
+                    {
+                      type: 'button-row',
+                      buttons: [
+                        { id: 'ncmViewBoundUid', label: `查看 ${publicProfile.nickname} 的歌单`, action: 'viewPublicPlaylists', variant: 'primary' },
+                        { id: 'ncmClearBoundUid', label: '解绑当前 UID', action: 'clearPublicUid', variant: 'secondary' },
+                      ],
+                    },
+                  ]
+                : []),
+              {
+                type: 'notice',
+                tone: 'info',
+                text: '获取方法：在网易云音乐 App 打开「我的主页」或任意歌单 → 点击右上角「分享 → 复制链接」，直接粘贴到上方即可。',
+              },
+            ],
+          });
+        } else if (safeTab === 'login') {
           if (loggedIn) {
             sections.push({
               title: '已登录网易云账号',
@@ -693,7 +928,7 @@ module.exports = defineMelunePlugin({
             });
           } else {
             sections.push({
-              title: '网易云 App 扫码登录（本地直连，零中转）',
+              title: '方式一：PC 安全通道扫码登录（type: 3）',
               blocks: [
                 ...(qrState.url
                   ? [
@@ -701,19 +936,19 @@ module.exports = defineMelunePlugin({
                         type: 'qr-card',
                         id: 'ncmQrLogin',
                         value: qrState.url,
-                        title: '网易云音乐扫码登录',
+                        title: '网易云音乐 PC 通道扫码',
                         statusText: qrState.statusText,
-                        subtitle: '打开手机网易云音乐 App → 左上角扫一扫即可完成本地授权，凭证仅存本机。',
-                        actionLabel: qrState.status === 'expired' ? '重新生成二维码' : '刷新二维码',
+                        subtitle: '提示：请尽量用另一部手机直接扫屏；网易云 App 对「本机截图后相册识别」容易触发风控拦截。',
+                        actionLabel: qrState.status === 'expired' || qrState.status === 'blocked' ? '重新生成二维码' : '刷新二维码',
                         action: 'startQr',
                       },
                     ]
                   : [
                       {
                         type: 'hero-banner',
-                        title: '连接网易云音乐',
-                        subtitle: '扫码登录后可直接展开播放你的网易云歌单，并支持 4 并发一键导入弥音酷狗曲库。',
-                        badge: 'EAPI 直连',
+                        title: '连接网易云音乐账号',
+                        subtitle: '已升级为独立随机设备指纹 + PC 桌面端 type:3 通道。如仅需导入/收听歌单，推荐使用上方「免登录直读」。',
+                        badge: 'EAPI PC v1.2',
                         tone: 'rose',
                         primaryAction: { label: '生成登录二维码', action: 'startQr' },
                       },
@@ -721,16 +956,21 @@ module.exports = defineMelunePlugin({
               ],
             });
             sections.push({
-              title: '或手动导入 MUSIC_U Cookie',
+              title: '方式二：粘贴 MUSIC_U Cookie 登录（100% 避开风控）',
               blocks: [
                 {
                   type: 'text-input',
                   id: 'ncmCookieInput',
-                  label: '粘贴 MUSIC_U 值',
-                  placeholder: '粘贴浏览器中的 MUSIC_U= 之后的完整字符串…',
+                  label: '粘贴 MUSIC_U 值或完整 Cookie',
+                  placeholder: '支持直接粘贴 MUSIC_U=... 或整段浏览器 Cookie…',
                   value: manualCookieInput,
                   action: 'loginWithCookie',
                   submitLabel: '验证并登录',
+                },
+                {
+                  type: 'notice',
+                  tone: 'info',
+                  text: '获取步骤：电脑浏览器打开 music.163.com 登录 → 按 F12 → Application → Cookies → 复制 MUSIC_U 的值粘贴到上方即可。',
                 },
               ],
             });
@@ -755,7 +995,7 @@ module.exports = defineMelunePlugin({
                 {
                   type: 'button-row',
                   buttons: [
-                    { id: 'ncmBackPls', label: '返回歌单列表', action: 'closePlaylist', variant: 'secondary' },
+                    { id: 'ncmBackPls', label: playlists.length ? '返回歌单列表' : '读取其他链接', action: 'closePlaylist', variant: 'secondary' },
                     {
                       id: 'ncmImportCur',
                       label: '导入至弥音酷狗歌单',
@@ -783,18 +1023,21 @@ module.exports = defineMelunePlugin({
               ],
             });
           } else {
+            const ownerTitle = loggedIn
+              ? `${auth.nickname || '网易云'} 的歌单`
+              : `${publicProfile.nickname || '网易云'} 的公开歌单（免登录）`;
             sections.push({
               blocks: [
                 {
                   type: 'compact-header',
-                  title: `${auth.nickname || '网易云'} 的歌单`,
-                  subtitle: loadingPlaylists ? '正在拉取网易云歌单…' : `共 ${playlists.length} 个歌单 · 点击歌单可直接展开试听，右侧一键导入`,
+                  title: ownerTitle,
+                  subtitle: loadingPlaylists ? '正在拉取网易云歌单…' : `共 ${playlists.length} 个歌单 · 点击展开直听，右侧一键导入弥音`,
                   primaryAction: { label: '刷新歌单', action: 'refreshPlaylists', loading: loadingPlaylists },
                 },
                 {
                   type: 'track-list',
                   title: '自建与收藏歌单',
-                  emptyText: loadingPlaylists ? '加载中…' : '暂无歌单，请点击刷新',
+                  emptyText: loadingPlaylists ? '加载中…' : '暂无歌单，可前往「免登录直读」粘贴歌单链接',
                   items: playlists.map((pl) => ({
                     id: pl.id,
                     title: pl.name,
@@ -823,7 +1066,7 @@ module.exports = defineMelunePlugin({
                 type: 'toggle',
                 id: 'ncmEnableSource',
                 label: '作为弥音解灰 / 换源音源通道',
-                sub: '开启后，酷狗灰歌或换源面板将自动调用你的网易云登录态搜索与播流',
+                sub: '开启后，酷狗灰歌或换源面板将自动调用网易云直连搜索与播流',
                 value: Boolean(prefs.enableAsAudioSource),
                 action: 'toggleAudioSource',
               },
@@ -837,9 +1080,15 @@ module.exports = defineMelunePlugin({
                 ],
               },
               {
+                type: 'button-row',
+                buttons: [
+                  { id: 'ncmResetFingerprint', label: '刷新随机设备指纹', action: 'resetDeviceId', variant: 'secondary' },
+                ],
+              },
+              {
                 type: 'notice',
                 tone: 'info',
-                text: '基于开源 NeteaseCloudMusicApiEnhanced EAPI 协议纯本地直连网易云接口，支持歌单直播与 4 并发导入，不经过任何第三方中转服务器。',
+                text: `当前独立设备指纹：${deviceProfile.deviceId.slice(0, 12)}…（每台设备自动独立持久化）。如遇风控，可尝试刷新设备指纹或使用免登录链接/Cookie 通道。`,
               },
             ],
           });
@@ -847,7 +1096,7 @@ module.exports = defineMelunePlugin({
 
         return {
           displayMode: 'page',
-          subtitle: '网易云音乐官方直连扩展 · 扫码登录 · 歌单直播 · 4 并发一键迁移',
+          subtitle: '网易云 PC 通道直连 · 免登录链接/UID直读 · 扫码与 Cookie · 4 并发一键迁移',
           sections,
         };
       },
@@ -861,6 +1110,27 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'startQr') {
           await startQrLogin();
+          return;
+        }
+        if (action === 'openPublicLink') {
+          await handlePublicLinkOrUidSubmit(payload && payload.value);
+          return;
+        }
+        if (action === 'viewPublicPlaylists') {
+          selectedPlaylist = null;
+          activeTab = 'playlists';
+          await loadUserPlaylists(publicProfile.uid);
+          return;
+        }
+        if (action === 'clearPublicUid') {
+          publicProfile = { uid: '', nickname: '' };
+          await ctx.storage.set(STORAGE_PUBLIC_KEY, publicProfile);
+          if (!auth.musicU) {
+            playlists = [];
+            selectedPlaylist = null;
+          }
+          ctx.ui.toast('已解绑免登录 UID');
+          ctx.ui.refreshPanel();
           return;
         }
         if (action === 'loginWithCookie') {
@@ -897,6 +1167,7 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'closePlaylist') {
           selectedPlaylist = null;
+          if (!playlists.length) activeTab = 'link';
           ctx.ui.refreshPanel();
           return;
         }
@@ -908,6 +1179,19 @@ module.exports = defineMelunePlugin({
           await importNeteasePlaylist(String(payload.id), String(payload.name || '网易云歌单'));
           return;
         }
+        if (action === 'resetDeviceId') {
+          deviceProfile = {
+            deviceId: randomHex(52, true),
+            nmtid: randomHex(32, false),
+            createdAt: Date.now(),
+          };
+          await ctx.storage.set(STORAGE_DEVICE_KEY, deviceProfile);
+          qrState = { unikey: '', url: '', status: 'idle', statusText: '' };
+          ctx.ui.haptic('selection');
+          ctx.ui.toast('已生成全新独立设备指纹');
+          ctx.ui.refreshPanel();
+          return;
+        }
         if (action === 'logout') {
           stopQrPolling();
           auth = { musicU: '', uid: '', nickname: '', avatar: '', vipType: 0 };
@@ -915,7 +1199,11 @@ module.exports = defineMelunePlugin({
           selectedPlaylist = null;
           qrState = { unikey: '', url: '', status: 'idle', statusText: '' };
           await ctx.storage.set(STORAGE_AUTH_KEY, auth);
-          activeTab = 'login';
+          if (publicProfile && publicProfile.uid) {
+            void loadUserPlaylists(publicProfile.uid);
+          } else {
+            activeTab = 'login';
+          }
           ctx.ui.toast('已退出网易云登录');
           ctx.ui.refreshPanel();
           return;
