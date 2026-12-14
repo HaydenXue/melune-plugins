@@ -1,18 +1,40 @@
-// melune-qq-music v1.1.0 (melune-ext/v1)
+// melune-qq-music v1.2.0 (melune-ext/v1)
 // On-device QQ Music bridge plugin powered by musicu.fcg + c.y.qq.com:
-// - Unified Apple Music Poster-Wall Workbench (zero outer chrome boxes!)
-// - Dual-Channel Pure On-Device QR Login: WeChat QR (wx48db31d50e334801) + QQ PTLogin QR + Cookie fallback
-// - Zero-login QQ Music official TopLists & direct search + registers MELUNE main Search Bar provider
-// - Zero-login QQ Music shared playlist link / ID reader & 4-concurrency import into MELUNE
-// - Registers audio.resolver for MELUNE direct FLAC/320K vkey playback & cross-source fallback
+// - Protocol-verified QR Login (aligned with luren-dc/QQMusicApi):
+//   * WeChat QR: music.login.LoginServer/Login with Android comm + tmeLoginType=1
+//   * QQ QR: check_sig (no-redirect) -> graph.qq.com/oauth2.0/authorize -> QQConnectLogin.LoginServer/QQLogin (tmeLoginType=2)
+//   * Phone SMS Verification Login: SendPhoneAuthCode + Login (tmeLoginMethod=3, tmeLoginType=0)
+//   * Cookie fallback + zero-login shared playlist reader
+// - Apple Music Editorial Poster-Wall & Playlist Cover Hero UI
+// - Registers MELUNE main Search Bar provider & audio.resolver (FLAC/320K vkey + cross-source fallback)
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
     const STORAGE_AUTH_KEY = 'qqm.auth.v1';
     const STORAGE_PREFS_KEY = 'qqm.prefs.v1';
     const STORAGE_SAVED_KEY = 'qqm.saved.v1';
+    const STORAGE_DEVICE_KEY = 'qqm.device.v1';
     const QQ_UA =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    const QQ_ANDROID_UA = 'QQMusic 20090008(android 14)';
+
+    function randomHex(len) {
+      const chars = '0123456789abcdef';
+      let out = '';
+      for (let i = 0; i < len; i += 1) out += chars[Math.floor(Math.random() * 16)];
+      return out;
+    }
+
+    function randomUuid() {
+      const h = randomHex(32);
+      return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+    }
+
+    let deviceProfile = await ctx.storage.get(STORAGE_DEVICE_KEY, null);
+    if (!deviceProfile || !deviceProfile.guid || String(deviceProfile.guid).length < 16) {
+      deviceProfile = { guid: randomHex(32), createdAt: Date.now() };
+      await ctx.storage.set(STORAGE_DEVICE_KEY, deviceProfile);
+    }
 
     const QQ_CHARTS = [
       { topId: 26, name: 'QQ 热歌榜', sub: '全站高热单曲', color: '#10b981', coverUrl: '' },
@@ -27,8 +49,12 @@ module.exports = defineMelunePlugin({
     let auth = await ctx.storage.get(STORAGE_AUTH_KEY, {
       uin: '',
       qqmusicKey: '',
+      refreshKey: '',
+      encryptUin: '',
+      loginType: 0,
       rawCookie: '',
       nickname: '',
+      avatar: '',
     });
     let savedPlaylists = await ctx.storage.get(STORAGE_SAVED_KEY, []);
     let prefs = await ctx.storage.get(STORAGE_PREFS_KEY, {
@@ -47,6 +73,11 @@ module.exports = defineMelunePlugin({
     let linkInput = '';
     let parsingLink = false;
     let cookieInput = '';
+    let phoneInput = '';
+    let smsCodeInput = '';
+    let smsStatusText = '';
+    let smsSending = false;
+    let smsSentAt = 0;
     let qrState = { channel: 'wx', imageUrl: '', status: 'idle', statusText: '' };
     let qrPollGen = 0;
     let importing = { active: false, playlistName: '', done: 0, total: 0, matched: 0, statusText: '' };
@@ -55,12 +86,34 @@ module.exports = defineMelunePlugin({
       qrPollGen += 1;
     }
 
-    function extractCookieFromList(setCookies, name) {
+    function parseSetCookiesToMap(setCookies, existingMap) {
+      const jar = existingMap instanceof Map ? new Map(existingMap) : new Map();
       const list = Array.isArray(setCookies) ? setCookies : setCookies ? [String(setCookies)] : [];
-      const re = new RegExp(`(?:^|[,;\\s])${name}=([^;\\s,]+)`, 'i');
       for (const raw of list) {
-        const m = re.exec(String(raw || ''));
-        if (m && m[1]) return m[1];
+        // Strictly take only the first name=value segment before ';' (NEVER split on ',' inside Expires!)
+        const firstPart = String(raw || '').split(';')[0].trim();
+        const eqIdx = firstPart.indexOf('=');
+        if (eqIdx <= 0) continue;
+        const name = firstPart.slice(0, eqIdx).trim();
+        const val = firstPart.slice(eqIdx + 1).trim();
+        if (!name || !val) continue;
+        jar.set(name, val);
+      }
+      return jar;
+    }
+
+    function serializeCookieMap(jar) {
+      return Array.from(jar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+    }
+
+    function extractCookieFromList(setCookies, name) {
+      const jar = parseSetCookiesToMap(setCookies);
+      if (jar.has(name)) return jar.get(name) || '';
+      const lower = String(name || '').toLowerCase();
+      for (const [k, v] of jar.entries()) {
+        if (k.toLowerCase() === lower) return v;
       }
       return '';
     }
@@ -68,7 +121,10 @@ module.exports = defineMelunePlugin({
     function collectSetCookies(res) {
       const out = [];
       if (res && Array.isArray(res.setCookies)) out.push(...res.setCookies);
-      if (res && res.headers && res.headers['set-cookie']) out.push(String(res.headers['set-cookie']));
+      if (res && res.headers) {
+        const hdr = res.headers['set-cookie'] || res.headers['Set-Cookie'];
+        if (hdr && out.length === 0) out.push(String(hdr));
+      }
       return out;
     }
 
@@ -90,65 +146,201 @@ module.exports = defineMelunePlugin({
       return h & 0x7fffffff;
     }
 
-    async function exchangeQqMusicLoginCode(code, channel) {
-      const isWx = channel === 'wx';
+    function buildAndroidLoginComm(extra = {}) {
+      const uidPart = (auth && auth.uin) || deviceProfile.guid;
+      return {
+        ct: '11',
+        cv: '20090008',
+        v: '20090008',
+        chid: '10003505',
+        tmeAppID: 'qqmusic',
+        traceid: `10002_${uidPart}_${Math.floor(Date.now() / 1000)}`,
+        QIMEI36: '',
+        OpenUDID: deviceProfile.guid,
+        udid: deviceProfile.guid,
+        os_ver: '14',
+        phonetype: 'Pixel 8',
+        ...extra,
+      };
+    }
+
+    function describeQqLoginError(code, data) {
+      const c = Number(code);
+      const errMsg = String((data && (data.errMsg || data.msg || data.errmsg)) || '').trim();
+      if (c === 1000 || c === 104401 || c === 104400) return `授权凭证无效或已过期 (${c})，请刷新二维码重新扫码`;
+      if (c === 20261) return '登录参数校验未通过 (20261)，请重试或切换登录方式';
+      if (c === 20271) return '短信验证码错误或已失效 (20271)，请核对后重试';
+      if (c === 20272 || c === 20274) return `账号绑定状态异常 (${c})，请先在 QQ 音乐官方 App 确认账号绑定`;
+      if (c === 20276) return '该手机号触发腾讯滑块安全验证 (20276)，建议使用上方微信或 QQ 扫码登录';
+      if (c === 20277 || c === 20278 || c === 20450) return `账号当前受限 (${c})，暂无法通过此通道登录`;
+      if (c === 20279) return '登录设备数已达上限 (20279)，请在 QQ 音乐官方 App 清理旧设备';
+      if (c === 100001 || c === 104604) return `操作过于频繁 (${c})，请等待 1 分钟后再试`;
+      return errMsg ? `QQ 音乐登录拒绝 (${c})：${errMsg}` : `QQ 音乐登录返回错误码 (${c})，请刷新重试或改用 Cookie`;
+    }
+
+    async function musicuAndroidLoginPost(moduleName, methodName, paramObj, commExtra = {}) {
       const payload = {
-        comm: { ct: 19, cv: 1859, uin: '0', tmeAppID: 'qqmusic' },
-        login: {
-          module: 'music.login.LoginServer',
-          method: 'Login',
-          param: isWx
-            ? {
-                code: String(code),
-                strAppid: 'wx48db31d50e334801',
-                platform: 2,
-                tmeLoginType: 1,
-                musickeyCreateTime: Math.floor(Date.now() / 1000),
-              }
-            : {
-                code: String(code),
-                strAppid: '100497308',
-                platform: 2,
-                tmeLoginType: 2,
-                musickeyCreateTime: Math.floor(Date.now() / 1000),
-              },
+        comm: buildAndroidLoginComm(commExtra),
+        req: {
+          module: moduleName,
+          method: methodName,
+          param: paramObj || {},
         },
       };
       const res = await ctx.http.request({
         method: 'POST',
         url: 'https://u.y.qq.com/cgi-bin/musicu.fcg',
         headers: {
-          'User-Agent': QQ_UA,
-          Referer: 'https://y.qq.com/',
-          Origin: 'https://y.qq.com',
+          'User-Agent': QQ_ANDROID_UA,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
         connectTimeoutMs: 7000,
         readTimeoutMs: 12000,
       });
-      const parsed = res && res.body ? JSON.parse(res.body) : null;
-      const data = parsed && parsed.login && parsed.login.data;
-      const uin = String((data && (data.musicid || data.uin || data.str_musicid)) || '').trim();
+      let parsed = null;
+      try {
+        parsed = res && res.body ? JSON.parse(res.body) : null;
+      } catch {
+        parsed = null;
+      }
+      const reqNode = parsed && parsed.req;
+      if (!reqNode || typeof reqNode !== 'object') {
+        throw new Error(`QQ 音乐登录服务返回异常（HTTP ${res ? res.status : 0}），请检查网络后重试`);
+      }
+      return reqNode;
+    }
+
+    async function finalizeQqLoginData(data, loginType) {
+      const uin = String((data && (data.musicid || data.str_musicid || data.uin)) || '').trim();
       const musickey = String((data && (data.musickey || data.qqmusic_key || data.qm_keyst)) || '').trim();
       if (!uin || !musickey) {
-        throw new Error((data && data.errMsg) || '未能换取 QQ 音乐登录票据，请重试或改用 Cookie 登录');
+        throw new Error('登录已响应但未返回完整 musickey，请刷新重试或改用 Cookie 兜底');
       }
+      const refreshKey = String((data && data.refresh_key) || '').trim();
+      const encryptUin = String((data && data.encrypt_uin) || '').trim();
       const nickname = String((data && (data.nick || data.nickname)) || `QQ ${uin}`).trim();
+      const avatar = String((data && (data.headpic || data.avatar)) || '').replace(/^http:\/\//i, 'https://');
+      const cookieParts = [
+        `uin=${uin}`,
+        `qqmusic_uin=${uin}`,
+        `qqmusic_key=${musickey}`,
+        `qm_keyst=${musickey}`,
+        `tmeLoginType=${loginType}`,
+      ];
+      if (encryptUin) cookieParts.push(`euin=${encryptUin}`);
       auth = {
         uin,
         qqmusicKey: musickey,
-        rawCookie: `uin=${uin}; qqmusic_key=${musickey}; qm_keyst=${musickey}; tmeLoginType=${isWx ? 1 : 2}`,
+        refreshKey,
+        encryptUin,
+        loginType,
+        rawCookie: cookieParts.join('; '),
         nickname,
+        avatar,
       };
       await ctx.storage.set(STORAGE_AUTH_KEY, auth);
       stopQrPolling();
-      qrState = { channel, imageUrl: '', status: 'idle', statusText: '' };
+      qrState = { channel: loginType === 2 ? 'qq' : 'wx', imageUrl: '', status: 'idle', statusText: '' };
+      smsStatusText = '';
+      smsCodeInput = '';
       activeTab = 'browse';
       ctx.ui.haptic('success');
       ctx.ui.toast(`QQ 音乐登录成功：${nickname}`);
       await loadUserQqPlaylists(auth.uin);
       ctx.ui.refreshPanel();
+    }
+
+    async function exchangeQqMusicLoginCode(code, channel) {
+      const isWx = channel === 'wx';
+      const reqNode = isWx
+        ? await musicuAndroidLoginPost(
+            'music.login.LoginServer',
+            'Login',
+            { code: String(code), strAppid: 'wx48db31d50e334801' },
+            { tmeLoginType: 1 },
+          )
+        : await musicuAndroidLoginPost(
+            'QQConnectLogin.LoginServer',
+            'QQLogin',
+            { code: String(code) },
+            { tmeLoginType: 2 },
+          );
+      if (Number(reqNode.code || 0) !== 0) {
+        throw new Error(describeQqLoginError(reqNode.code, reqNode.data));
+      }
+      await finalizeQqLoginData(reqNode.data || {}, isWx ? 1 : 2);
+    }
+
+    async function sendQqPhoneAuthCode(rawPhone) {
+      const cleanPhone = String(rawPhone ?? phoneInput).replace(/\D/g, '');
+      phoneInput = cleanPhone;
+      if (!/^1\d{10}$/.test(cleanPhone)) {
+        smsStatusText = '请输入正确的 11 位中国大陆手机号';
+        ctx.ui.toast(smsStatusText);
+        ctx.ui.refreshPanel();
+        return;
+      }
+      if (smsSending) return;
+      smsSending = true;
+      smsStatusText = '正在发送 QQ 音乐短信验证码…';
+      ctx.ui.refreshPanel();
+      try {
+        const reqNode = await musicuAndroidLoginPost(
+          'music.login.LoginServer',
+          'SendPhoneAuthCode',
+          { tmeAppid: 'qqmusic', areaCode: '86', phoneNo: cleanPhone },
+          { tmeLoginMethod: 3 },
+        );
+        const code = Number(reqNode.code || 0);
+        if (code === 0) {
+          smsSentAt = Date.now();
+          smsStatusText = `验证码已发送至 ${cleanPhone.slice(0, 3)}****${cleanPhone.slice(-4)}，请在下方输入后登录`;
+          ctx.ui.haptic('success');
+          ctx.ui.toast('短信验证码已发送');
+        } else {
+          smsStatusText = describeQqLoginError(code, reqNode.data);
+          ctx.ui.toast(smsStatusText, 3600);
+        }
+      } catch (e) {
+        smsStatusText = `发送失败：${(e && e.message) || '请检查网络连接'}`;
+        ctx.ui.toast(smsStatusText);
+      } finally {
+        smsSending = false;
+        ctx.ui.refreshPanel();
+      }
+    }
+
+    async function loginWithQqPhoneCode(rawCode) {
+      const cleanPhone = String(phoneInput || '').replace(/\D/g, '');
+      const cleanCode = String(rawCode ?? smsCodeInput).replace(/\D/g, '');
+      smsCodeInput = cleanCode;
+      if (!/^1\d{10}$/.test(cleanPhone)) {
+        ctx.ui.toast('请先在上方填写 11 位手机号并获取验证码');
+        return;
+      }
+      if (cleanCode.length < 4) {
+        ctx.ui.toast('请输入短信收到的数字验证码');
+        return;
+      }
+      smsStatusText = '正在验证短信验证码并同步凭证…';
+      ctx.ui.refreshPanel();
+      try {
+        const reqNode = await musicuAndroidLoginPost(
+          'music.login.LoginServer',
+          'Login',
+          { phoneNo: cleanPhone, code: cleanCode, loginMode: 1 },
+          { tmeLoginMethod: 3, tmeLoginType: 0 },
+        );
+        if (Number(reqNode.code || 0) !== 0) {
+          throw new Error(describeQqLoginError(reqNode.code, reqNode.data));
+        }
+        await finalizeQqLoginData(reqNode.data || {}, 0);
+      } catch (e) {
+        smsStatusText = (e && e.message) || '手机验证码登录失败，请重试';
+        ctx.ui.toast(smsStatusText, 3600);
+        ctx.ui.refreshPanel();
+      }
     }
 
     async function startWxQrLogin() {
@@ -203,9 +395,21 @@ module.exports = defineMelunePlugin({
               const codeMatch = /window\.wx_code\s*=\s*['"]([^'"]*)['"]/.exec(body);
               const errCode = errMatch ? Number(errMatch[1]) : 408;
               if (errCode === 405 && codeMatch && codeMatch[1]) {
-                qrState = { ...qrState, status: 'scanned', statusText: '授权成功，正在同步 QQ 音乐登录态…' };
+                qrState = { ...qrState, status: 'scanned', statusText: '微信授权成功，正在换取 QQ 音乐登录态…' };
                 ctx.ui.refreshPanel();
-                await exchangeQqMusicLoginCode(codeMatch[1], 'wx');
+                try {
+                  await exchangeQqMusicLoginCode(codeMatch[1], 'wx');
+                } catch (exErr) {
+                  if (myGen === qrPollGen) {
+                    qrState = {
+                      ...qrState,
+                      status: 'error',
+                      statusText: (exErr && exErr.message) || '换取 QQ 音乐凭证失败，请刷新重试',
+                    };
+                    ctx.ui.toast(qrState.statusText, 3600);
+                    ctx.ui.refreshPanel();
+                  }
+                }
                 return;
               }
               if (errCode === 404) {
@@ -233,6 +437,72 @@ module.exports = defineMelunePlugin({
         qrState = { channel: 'wx', imageUrl: '', status: 'error', statusText: `微信二维码生成失败：${(e && e.message) || '请稍后重试'}` };
         ctx.ui.refreshPanel();
       }
+    }
+
+    async function authorizeQqQrFromCallback(redirectUrl) {
+      const sigxMatch = /[?&]ptsigx=([^&]+)/.exec(redirectUrl);
+      const uinMatch = /[?&]uin=([^&]+)/.exec(redirectUrl);
+      const checkSigUrl =
+        sigxMatch && uinMatch
+          ? `https://ssl.ptlogin2.graph.qq.com/check_sig?uin=${encodeURIComponent(uinMatch[1])}` +
+            `&pttype=1&service=ptqrlogin&nodirect=0&ptsigx=${encodeURIComponent(sigxMatch[1])}` +
+            `&s_url=${encodeURIComponent('https://graph.qq.com/oauth2.0/login_jump')}` +
+            `&ptlang=2052&ptredirect=100&aid=716027609&daid=383&j_later=0&low_login_hour=0&regmaster=0` +
+            `&pt_login_type=3&pt_aid=0&pt_aaid=16&pt_light=0&pt_3rd_aid=100497308`
+          : redirectUrl;
+
+      const jRes = await ctx.http.request({
+        method: 'GET',
+        url: checkSigUrl,
+        headers: { 'User-Agent': QQ_UA, Referer: 'https://xui.ptlogin2.qq.com/' },
+        followRedirects: false,
+        connectTimeoutMs: 7000,
+        readTimeoutMs: 12000,
+      });
+      const cookieJar = parseSetCookiesToMap(collectSetCookies(jRes));
+      const pSkey = cookieJar.get('p_skey') || '';
+      if (!pSkey) {
+        throw new Error('QQ 互联 check_sig 未返回 p_skey，建议刷新二维码或切换微信扫码');
+      }
+      const gtk = computeGtk(pSkey);
+      const authParams = new URLSearchParams();
+      authParams.set('response_type', 'code');
+      authParams.set('client_id', '100497308');
+      authParams.set('redirect_uri', 'https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https://y.qq.com/');
+      authParams.set('scope', 'get_user_info,get_app_friends');
+      authParams.set('state', 'state');
+      authParams.set('switch', '');
+      authParams.set('from_ptlogin', '1');
+      authParams.set('src', '1');
+      authParams.set('update_auth', '1');
+      authParams.set('openapi', '1010_1030');
+      authParams.set('g_tk', String(gtk));
+      authParams.set('auth_time', String(Math.floor(Date.now() / 1000) * 1000));
+      authParams.set('ui', randomUuid());
+      const oauthRes = await ctx.http.request({
+        method: 'POST',
+        url: 'https://graph.qq.com/oauth2.0/authorize',
+        headers: {
+          'User-Agent': QQ_UA,
+          Referer: 'https://graph.qq.com/oauth2.0/show',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Cookie: serializeCookieMap(cookieJar),
+        },
+        body: authParams.toString(),
+        followRedirects: false,
+        connectTimeoutMs: 7000,
+        readTimeoutMs: 12000,
+      });
+      const loc = String(
+        (oauthRes && oauthRes.headers && (oauthRes.headers.location || oauthRes.headers.Location)) ||
+          (oauthRes && oauthRes.url) ||
+          '',
+      );
+      const codeM = /[?&]code=([^&#\s]+)/.exec(loc);
+      if (!codeM || !codeM[1]) {
+        throw new Error('QQ 互联授权回调未返回 code，请重新扫码或改用微信 / 手机号登录');
+      }
+      await exchangeQqMusicLoginCode(codeM[1], 'qq');
     }
 
     async function startQqQrLogin() {
@@ -286,56 +556,35 @@ module.exports = defineMelunePlugin({
                 ctx.ui.refreshPanel();
                 continue;
               }
-              if (code === '65') {
-                qrState = { ...qrState, status: 'expired', statusText: 'QQ 二维码已过期，请点击刷新' };
+              if (code === '65' || code === '68') {
+                qrState = {
+                  ...qrState,
+                  status: 'expired',
+                  statusText: code === '68' ? '已拒绝 QQ 授权，请重新生成二维码' : 'QQ 二维码已过期，请点击刷新',
+                };
                 ctx.ui.refreshPanel();
                 return;
               }
               if (code === '0' && redirectUrl) {
                 qrState = { ...qrState, status: 'scanned', statusText: 'QQ 授权通过，正在换取 QQ 音乐凭证…' };
                 ctx.ui.refreshPanel();
-                const jRes = await ctx.http.request({
-                  method: 'GET',
-                  url: redirectUrl,
-                  headers: { 'User-Agent': QQ_UA, Referer: 'https://xui.ptlogin2.qq.com/' },
-                  followRedirects: false,
-                  connectTimeoutMs: 7000,
-                  readTimeoutMs: 12000,
-                });
-                const sc = collectSetCookies(jRes);
-                const pSkey = extractCookieFromList(sc, 'p_skey') || extractCookieFromList(sc, 'skey');
-                const pUin = extractCookieFromList(sc, 'p_uin') || extractCookieFromList(sc, 'uin');
-                if (!pSkey) throw new Error('未能提取 QQ OAuth p_skey，建议切换上方微信扫码');
-                const gtk = computeGtk(pSkey);
-                const authBody =
-                  `response_type=code&client_id=100497308&redirect_uri=${encodeURIComponent('https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https%3A%2F%2Fy.qq.com%2F')}` +
-                  `&scope=get_user_info&state=state&switch=&from_ptlogin=1&src=1&update_auth=1&openapi=1010_1030&g_tk=${gtk}&auth_time=${Date.now()}&ui=${Math.random().toString(16).slice(2)}`;
-                const oauthRes = await ctx.http.request({
-                  method: 'POST',
-                  url: 'https://graph.qq.com/oauth2.0/authorize',
-                  headers: {
-                    'User-Agent': QQ_UA,
-                    Referer: 'https://graph.qq.com/oauth2.0/show',
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    Cookie: `p_skey=${pSkey}; p_uin=${pUin}; skey=${extractCookieFromList(sc, 'skey')}; uin=${pUin}`,
-                  },
-                  body: authBody,
-                  followRedirects: false,
-                  connectTimeoutMs: 7000,
-                  readTimeoutMs: 12000,
-                });
-                const loc = String((oauthRes && oauthRes.headers && oauthRes.headers.location) || (oauthRes && oauthRes.url) || '');
-                const codeM = /[?&]code=([^&#\s]+)/.exec(loc);
-                if (!codeM || !codeM[1]) throw new Error('QQ 互联回调未返回授权码，建议改用微信扫码');
-                await exchangeQqMusicLoginCode(codeM[1], 'qq');
+                try {
+                  await authorizeQqQrFromCallback(redirectUrl);
+                } catch (exErr) {
+                  if (myGen === qrPollGen) {
+                    qrState = {
+                      ...qrState,
+                      status: 'error',
+                      statusText: (exErr && exErr.message) || 'QQ 登录换票失败，请刷新重试',
+                    };
+                    ctx.ui.toast(qrState.statusText, 3600);
+                    ctx.ui.refreshPanel();
+                  }
+                }
                 return;
               }
-            } catch (err) {
-              if (myGen === qrPollGen && err && err.message && /建议|票据|未能/.test(err.message)) {
-                qrState = { ...qrState, status: 'error', statusText: err.message };
-                ctx.ui.refreshPanel();
-                return;
-              }
+            } catch {
+              // retry transient poll error
             }
           }
           if (myGen === qrPollGen) {
@@ -468,6 +717,7 @@ module.exports = defineMelunePlugin({
         id: `top_${topId}`,
         name: fallbackName || (card && card.name) || 'QQ 音乐榜单',
         coverUrl: (card && card.coverUrl) || '',
+        isChart: true,
         tracks: [],
         loading: true,
       };
@@ -1027,7 +1277,7 @@ module.exports = defineMelunePlugin({
                 label: `正在导入「${importing.playlistName}」`,
                 current: importing.done,
                 total: Math.max(1, importing.total),
-                sub: importing.statusText,
+                detail: importing.statusText,
               },
             ],
           });
@@ -1035,6 +1285,10 @@ module.exports = defineMelunePlugin({
 
         if (activeTab === 'browse') {
           if (selectedPlaylist) {
+            const heroCover =
+              selectedPlaylist.coverUrl ||
+              (selectedPlaylist.tracks[0] && selectedPlaylist.tracks[0].coverUrl) ||
+              '';
             sections.push({
               blocks: [
                 {
@@ -1043,23 +1297,28 @@ module.exports = defineMelunePlugin({
                   subtitle: selectedPlaylist.loading
                     ? '正在读取 QQ 音乐曲目…'
                     : `共 ${selectedPlaylist.tracks.length} 首 · 点单曲即刻试听`,
+                  coverUrl: heroCover,
+                  tone: 'emerald',
+                  badge: selectedPlaylist.isChart ? 'QQ 官方榜单' : 'QQ 歌单',
+                  backAction: { label: '返回', action: 'closePlaylist' },
                   primaryAction: {
                     label: '播放全部',
                     action: 'playPlaylistAt',
                     payload: { index: 0 },
                     loading: selectedPlaylist.loading,
                   },
-                  secondaryAction: { label: '返回', action: 'closePlaylist' },
-                },
-                {
-                  type: 'button-row',
-                  buttons: [{ id: 'qqImportCur', label: '一键导入至弥音酷狗歌单', action: 'importSelected', variant: 'primary' }],
+                  secondaryAction: {
+                    label: '导入弥音',
+                    action: 'importSelected',
+                    disabled: selectedPlaylist.loading || !selectedPlaylist.tracks.length,
+                  },
                 },
                 {
                   type: 'track-list',
                   emptyText: selectedPlaylist.loading ? '正在拉取歌单曲目…' : '暂无可显示曲目',
                   items: selectedPlaylist.tracks.slice(0, 150).map((t, idx) => ({
                     id: t.qqMid,
+                    rank: selectedPlaylist.isChart ? idx + 1 : undefined,
                     title: t.title,
                     artist: [t.artist, t.album].filter(Boolean).join(' · '),
                     coverUrl: t.coverUrl,
@@ -1072,6 +1331,32 @@ module.exports = defineMelunePlugin({
               ],
             });
           } else {
+            sections.push({
+              blocks: [
+                loggedIn
+                  ? {
+                      type: 'hero-banner',
+                      compact: true,
+                      tone: 'emerald',
+                      avatarUrl: auth.avatar || undefined,
+                      title: auth.nickname || `QQ ${auth.uin}`,
+                      badge: '已登录',
+                      subtitle: `已同步 ${userPlaylists.length} 个歌单 · 支持无损 vkey 播流`,
+                      primaryAction: { label: '刷新', action: 'refreshUserPlaylists', loading: loadingUserPlaylists },
+                      secondaryAction: { label: '账号', action: 'switchTab', payload: { value: 'connect' } },
+                    }
+                  : {
+                      type: 'hero-banner',
+                      compact: true,
+                      tone: 'emerald',
+                      title: 'QQ 音乐音源已就绪',
+                      badge: '免登录直听',
+                      subtitle: '扫码或手机验证码登录可解锁个人红心歌单与绿钻音质',
+                      primaryAction: { label: '去登录', action: 'switchTab', payload: { value: 'connect' } },
+                    },
+              ],
+            });
+
             if (userPlaylists.length) {
               sections.push({
                 blocks: [
@@ -1126,7 +1411,7 @@ module.exports = defineMelunePlugin({
                   type: 'compact-header',
                   title: 'QQ 音乐官方排行榜',
                   subtitle: '纯本地直连 musicu.fcg · 免登录即刻探索',
-                  secondaryAction: { label: '粘贴歌单链接', action: 'switchTab', payload: { value: 'connect' } },
+                  secondaryAction: { label: '粘贴链接', action: 'switchTab', payload: { value: 'connect' } },
                 },
                 {
                   type: 'media-grid',
@@ -1135,6 +1420,7 @@ module.exports = defineMelunePlugin({
                     id: String(c.topId),
                     title: c.name,
                     subtitle: c.sub,
+                    badge: '榜单',
                     coverUrl: c.coverUrl,
                     placeholderColor: c.color,
                     action: 'openTopChart',
@@ -1189,11 +1475,16 @@ module.exports = defineMelunePlugin({
               blocks: [
                 {
                   type: 'hero-banner',
-                  title: auth.nickname || `QQ ${auth.uin}`,
-                  subtitle: `UIN ${auth.uin} · 已绑定 QQ 音乐 Cookie，支持拉取个人歌单与高音质 vkey 播流`,
-                  badge: '已登录',
                   tone: 'emerald',
-                  primaryAction: { label: '刷新个人歌单', action: 'refreshUserPlaylists' },
+                  avatarUrl: auth.avatar || undefined,
+                  title: auth.nickname || `QQ ${auth.uin}`,
+                  subtitle: `UIN ${auth.uin} · 已绑定 QQ 音乐凭证，支持同步个人歌单与高音质 vkey 播流`,
+                  badge: '已登录',
+                  stats: [
+                    { label: '已同步歌单', value: String(userPlaylists.length) },
+                    { label: '首选音质', value: prefs.level === 'flac' ? 'FLAC' : prefs.level === '320' ? '320K' : '标准' },
+                  ],
+                  primaryAction: { label: '查看我的歌单', action: 'switchTab', payload: { value: 'browse' } },
                   secondaryAction: { label: '退出登录', action: 'logout' },
                 },
               ],
@@ -1203,10 +1494,11 @@ module.exports = defineMelunePlugin({
               blocks: [
                 {
                   type: 'hero-banner',
-                  title: 'QQ 音乐扫码登录 · 解锁个人歌单与绿钻音质',
-                  subtitle: '支持纯端侧微信扫码（推荐）与手机 QQ 扫码登录；不登录也可在下方直接读取任意分享歌单。',
-                  badge: '双通道扫码',
+                  compact: true,
                   tone: 'emerald',
+                  title: '连接 QQ 音乐账号',
+                  subtitle: '推荐微信扫码或 QQ 扫码；也支持手机验证码与免登录链接直读',
+                  badge: '三通道登录',
                 },
                 ...(qrState.imageUrl
                   ? [
@@ -1231,7 +1523,7 @@ module.exports = defineMelunePlugin({
                 {
                   type: 'button-row',
                   buttons: [
-                    { id: 'qqStartWxQr', label: '微信扫码登录（推荐）', action: 'startWxQr', variant: 'primary' },
+                    { id: 'qqStartWxQr', label: '微信扫码（推荐）', action: 'startWxQr', variant: 'primary' },
                     { id: 'qqStartQqQr', label: 'QQ 扫码登录', action: 'startQqQr', variant: 'secondary' },
                   ],
                 },
@@ -1251,11 +1543,58 @@ module.exports = defineMelunePlugin({
                 submitLabel: parsingLink ? '解析中…' : '立即读取',
                 clearable: true,
               },
+            ],
+          });
+
+          sections.push({
+            blocks: [
+              ...(!loggedIn
+                ? [
+                    {
+                      type: 'collapsible',
+                      id: 'qqPhoneSmsFold',
+                      title: '手机号验证码登录（免切 App 扫码）',
+                      badge: '短信直登',
+                      defaultOpen: Boolean(smsStatusText || smsSentAt > 0),
+                      blocks: [
+                        {
+                          type: 'text-input',
+                          id: 'qqPhoneInput',
+                          label: '中国大陆手机号（+86）',
+                          placeholder: '输入 11 位手机号，点右侧获取短信验证码',
+                          value: phoneInput,
+                          action: 'sendPhoneCode',
+                          submitLabel: smsSending ? '发送中…' : '获取验证码',
+                          clearable: true,
+                        },
+                        ...(smsStatusText
+                          ? [
+                              {
+                                type: 'notice',
+                                text: smsStatusText,
+                                tone: /失败|错误|受限|滑块|20276/.test(smsStatusText) ? 'warning' : 'info',
+                              },
+                            ]
+                          : []),
+                        {
+                          type: 'text-input',
+                          id: 'qqSmsCodeInput',
+                          label: '输入 6 位短信验证码',
+                          placeholder: '输入收到的短信验证码',
+                          value: smsCodeInput,
+                          action: 'loginWithPhoneCode',
+                          submitLabel: '验证码登录',
+                          clearable: true,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
               {
                 type: 'collapsible',
                 id: 'qqCookieFold',
                 title: loggedIn ? '更新 QQ 音乐 Cookie 凭证' : '备选：粘贴浏览器 Cookie 登录',
-                badge: 'uin + qqmusic_key',
+                badge: '最稳定',
                 blocks: [
                   {
                     type: 'text-input',
@@ -1311,6 +1650,14 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'startQqQr') {
           await startQqQrLogin();
+          return;
+        }
+        if (action === 'sendPhoneCode') {
+          await sendQqPhoneAuthCode(payload && payload.value);
+          return;
+        }
+        if (action === 'loginWithPhoneCode') {
+          await loginWithQqPhoneCode(payload && payload.value);
           return;
         }
         if (action === 'openTopChart' && payload && payload.topId) {
@@ -1381,8 +1728,19 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'logout') {
           stopQrPolling();
-          auth = { uin: '', qqmusicKey: '', rawCookie: '', nickname: '' };
+          auth = {
+            uin: '',
+            qqmusicKey: '',
+            refreshKey: '',
+            encryptUin: '',
+            loginType: 0,
+            rawCookie: '',
+            nickname: '',
+            avatar: '',
+          };
           userPlaylists = [];
+          smsStatusText = '';
+          smsCodeInput = '';
           qrState = { channel: 'wx', imageUrl: '', status: 'idle', statusText: '' };
           await ctx.storage.set(STORAGE_AUTH_KEY, auth);
           ctx.ui.toast('已退出 QQ 音乐登录');

@@ -1,6 +1,6 @@
-// melune-netease-cloud v1.4.0 (melune-ext/v1)
-// Redesigned Apple Music Poster-Wall Workbench for NetEase Cloud Music:
-// - Chrome-free layout with 3-col Apple Music media-grid cover wall (Personal + Official Charts)
+// melune-netease-cloud v1.5.0 (melune-ext/v1)
+// Apple Music Editorial Poster-Wall & Playlist Cover Hero Workbench for NetEase Cloud Music:
+// - Compact profile ribbon + editorial playlist/chart cover hero + tabular rank badges
 // - Built-in zero-login NetEase search + registers MELUNE main Search Bar provider
 // - Zero-login Playlist / Profile Share Link & UID direct reader + 4-concurrency importer
 // - Collapsible PC Desktop QR Login (type: 3 + persistent 52-hex deviceId) & MUSIC_U Cookie Login
@@ -820,7 +820,7 @@ module.exports = defineMelunePlugin({
                 label: `正在导入「${importing.playlistName}」`,
                 current: importing.done,
                 total: Math.max(1, importing.total),
-                sub: importing.statusText,
+                detail: importing.statusText,
               },
             ],
           });
@@ -828,6 +828,11 @@ module.exports = defineMelunePlugin({
 
         if (activeTab === 'browse') {
           if (selectedPlaylist) {
+            const isChart = chartCards.some((c) => String(c.id) === String(selectedPlaylist.id));
+            const heroCover =
+              selectedPlaylist.coverUrl ||
+              (selectedPlaylist.tracks[0] && selectedPlaylist.tracks[0].coverUrl) ||
+              '';
             sections.push({
               blocks: [
                 {
@@ -836,6 +841,10 @@ module.exports = defineMelunePlugin({
                   subtitle: selectedPlaylist.loading
                     ? '正在读取曲目列表…'
                     : `共 ${selectedPlaylist.tracks.length} 首 · 点单曲即刻试听`,
+                  coverUrl: heroCover,
+                  tone: 'rose',
+                  badge: isChart ? '网易云热榜' : '网易云歌单',
+                  backAction: { label: '返回', action: 'closePlaylist' },
                   primaryAction: {
                     label: '播放全部',
                     action: 'playPlaylistAt',
@@ -843,27 +852,18 @@ module.exports = defineMelunePlugin({
                     loading: selectedPlaylist.loading,
                   },
                   secondaryAction: {
-                    label: '返回',
-                    action: 'closePlaylist',
+                    label: '导入弥音',
+                    action: 'importPlaylist',
+                    payload: { id: selectedPlaylist.id, name: selectedPlaylist.name },
+                    disabled: selectedPlaylist.loading || !selectedPlaylist.tracks.length,
                   },
-                },
-                {
-                  type: 'button-row',
-                  buttons: [
-                    {
-                      id: 'ncmImportBtn',
-                      label: '一键导入至弥音酷狗歌单',
-                      action: 'importPlaylist',
-                      payload: { id: selectedPlaylist.id, name: selectedPlaylist.name },
-                      variant: 'primary',
-                    },
-                  ],
                 },
                 {
                   type: 'track-list',
                   emptyText: selectedPlaylist.loading ? '正在拉取网易云曲目…' : '该歌单暂无曲目',
                   items: selectedPlaylist.tracks.slice(0, 150).map((t, idx) => ({
                     id: t.ncmId,
+                    rank: isChart ? idx + 1 : undefined,
                     title: t.title,
                     artist: [t.artist, t.album].filter(Boolean).join(' · '),
                     coverUrl: t.coverUrl,
@@ -876,6 +876,43 @@ module.exports = defineMelunePlugin({
               ],
             });
           } else {
+            sections.push({
+              blocks: [
+                loggedIn
+                  ? {
+                      type: 'hero-banner',
+                      compact: true,
+                      tone: 'rose',
+                      avatarUrl: auth.avatar || undefined,
+                      title: auth.nickname || '网易云用户',
+                      badge: auth.vipType > 0 ? '黑胶 VIP' : '已登录',
+                      subtitle: `已同步 ${playlists.length} 个歌单 · 支持无损 FLAC 播流`,
+                      primaryAction: { label: '刷新', action: 'refreshPlaylists', loading: loadingPlaylists },
+                      secondaryAction: { label: '账号', action: 'switchTab', payload: { value: 'connect' } },
+                    }
+                  : hasPublic
+                    ? {
+                        type: 'hero-banner',
+                        compact: true,
+                        tone: 'rose',
+                        title: publicProfile.nickname || `UID ${publicProfile.uid}`,
+                        badge: '免登录直读',
+                        subtitle: `已挂载 ${playlists.length} 个公开歌单 · 零风控免扫码`,
+                        primaryAction: { label: '刷新', action: 'refreshPlaylists', loading: loadingPlaylists },
+                        secondaryAction: { label: '管理', action: 'switchTab', payload: { value: 'connect' } },
+                      }
+                    : {
+                        type: 'hero-banner',
+                        compact: true,
+                        tone: 'rose',
+                        title: '网易云音源已就绪',
+                        badge: '免登录可用',
+                        subtitle: '支持链接/UID 免登录直读歌单，或登录黑胶 VIP 畅听无损',
+                        primaryAction: { label: '绑定/登录', action: 'switchTab', payload: { value: 'connect' } },
+                      },
+              ],
+            });
+
             if (loggedIn || hasPublic) {
               sections.push({
                 blocks: [
@@ -910,7 +947,7 @@ module.exports = defineMelunePlugin({
                   type: 'compact-header',
                   title: '网易云官方热榜',
                   subtitle: '免登录直接浏览 · 展开即播或一键迁入弥音',
-                  secondaryAction: !loggedIn && !hasPublic ? { label: '绑定我的歌单', action: 'switchTab', payload: { value: 'connect' } } : undefined,
+                  secondaryAction: !loggedIn && !hasPublic ? { label: '粘贴链接', action: 'switchTab', payload: { value: 'connect' } } : undefined,
                 },
                 {
                   type: 'media-grid',
@@ -919,6 +956,7 @@ module.exports = defineMelunePlugin({
                     id: c.id,
                     title: c.name,
                     subtitle: c.sub,
+                    badge: '热榜',
                     coverUrl: c.coverUrl,
                     placeholderColor: c.color,
                     action: 'openPlaylist',
@@ -973,6 +1011,7 @@ module.exports = defineMelunePlugin({
               blocks: [
                 {
                   type: 'hero-banner',
+                  avatarUrl: auth.avatar || undefined,
                   title: auth.nickname || '网易云用户',
                   subtitle: `UID ${auth.uid} · ${auth.vipType > 0 ? '黑胶 VIP 已激活，支持无损直听' : '已连接网易云登录态'}`,
                   badge: auth.vipType > 0 ? '黑胶 VIP' : '已登录',
@@ -991,8 +1030,9 @@ module.exports = defineMelunePlugin({
               blocks: [
                 {
                   type: 'hero-banner',
-                  title: '免登录直读个人与分享歌单',
-                  subtitle: '无需扫码、彻底零风控：在网易云复制个人主页或任意歌单链接粘贴下方，立即可听可导入。',
+                  compact: true,
+                  title: '连接网易云歌单与账号',
+                  subtitle: '推荐粘贴个人主页或歌单链接零风控直读，或展开下方扫码 / Cookie 登录',
                   badge: '推荐 · 零风控',
                   tone: 'rose',
                 },
