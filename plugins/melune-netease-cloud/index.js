@@ -1,5 +1,6 @@
-// melune-netease-cloud v1.5.0 (melune-ext/v1)
+// melune-netease-cloud v1.6.0 (melune-ext/v1)
 // Apple Music Editorial Poster-Wall & Playlist Cover Hero Workbench for NetEase Cloud Music:
+// - Official In-App WebView Login (`ctx.auth.openWebLogin`) on music.163.com — cleanly resolves -462 risk checks
 // - Compact profile ribbon + editorial playlist/chart cover hero + tabular rank badges
 // - Built-in zero-login NetEase search + registers MELUNE main Search Bar provider
 // - Zero-login Playlist / Profile Share Link & UID direct reader + 4-concurrency importer
@@ -67,6 +68,7 @@ module.exports = defineMelunePlugin({
     let activeTab = 'browse'; // 'browse' | 'search' | 'connect' | 'settings'
     let qrState = { unikey: '', url: '', status: 'idle', statusText: '' };
     let qrPollTimer = null;
+    let webLoginBusy = false;
     let manualCookieInput = '';
     let linkInput = '';
     let parsingLink = false;
@@ -83,6 +85,62 @@ module.exports = defineMelunePlugin({
       if (qrPollTimer) {
         clearInterval(qrPollTimer);
         qrPollTimer = null;
+      }
+    }
+
+    async function startNeteaseWebLogin() {
+      if (!ctx.auth || typeof ctx.auth.openWebLogin !== 'function') {
+        ctx.ui.toast('请先更新弥音客户端至 v2.8.3-beta.6 以上，即可使用官方网页安全登录', 3600);
+        return;
+      }
+      if (webLoginBusy) return;
+      stopQrPolling();
+      webLoginBusy = true;
+      ctx.ui.refreshPanel();
+      try {
+        const res = await ctx.auth.openWebLogin({
+          url: 'https://music.163.com/#/login',
+          title: '网易云音乐官方网页登录',
+          cookieUrls: [
+            'https://music.163.com/',
+            'https://interface.music.163.com/',
+            'https://163.com/',
+          ],
+          requiredCookieGroups: [['MUSIC_U']],
+          userAgent:
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          clearExistingCookies: true,
+        });
+        if (!res || !res.ok) {
+          if (res && !res.cancelled && res.error) {
+            ctx.ui.toast(res.error, 3400);
+          }
+          return;
+        }
+        const captured =
+          String((res.cookies && res.cookies.MUSIC_U) || extractMusicU(res.cookie) || '').trim();
+        if (captured.length < 16) {
+          ctx.ui.toast('已关闭窗口但未获取到有效 MUSIC_U，请重试', 3200);
+          return;
+        }
+        auth = { ...auth, musicU: captured };
+        await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+        const ok = await fetchAccountProfile();
+        if (!ok) {
+          auth = { musicU: '', uid: '', nickname: '', avatar: '', vipType: 0 };
+          await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+          ctx.ui.toast('获取网易云账号资料失败，请重试登录', 3200);
+          return;
+        }
+        activeTab = 'browse';
+        ctx.ui.haptic('success');
+        ctx.ui.toast(`网易云官方网页登录成功：${auth.nickname}`);
+        await loadUserPlaylists();
+      } catch (e) {
+        ctx.ui.toast(`官方网页登录失败：${(e && e.message) || '请重试'}`, 3400);
+      } finally {
+        webLoginBusy = false;
+        ctx.ui.refreshPanel();
       }
     }
 
@@ -1032,9 +1090,21 @@ module.exports = defineMelunePlugin({
                   type: 'hero-banner',
                   compact: true,
                   title: '连接网易云歌单与账号',
-                  subtitle: '推荐粘贴个人主页或歌单链接零风控直读，或展开下方扫码 / Cookie 登录',
-                  badge: '推荐 · 零风控',
+                  subtitle: '一键「官方网页安全登录」彻底防 -462 风控并解锁隐私歌单与黑胶无损；也支持粘贴链接免登录直读',
+                  badge: '官方网页登录',
                   tone: 'rose',
+                },
+                {
+                  type: 'button-row',
+                  buttons: [
+                    {
+                      id: 'ncmWebLogin',
+                      label: webLoginBusy ? '登录窗已打开…' : '网页安全登录',
+                      action: 'startWebLogin',
+                      variant: 'primary',
+                    },
+                    { id: 'ncmStartQrTop', label: 'PC 扫码', action: 'startQr', variant: 'secondary' },
+                  ],
                 },
               ],
             });
@@ -1170,6 +1240,10 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'playPlaylistAt' && payload && selectedPlaylist) {
           await playNcmTrackList(selectedPlaylist.tracks, Number(payload.index || 0));
+          return;
+        }
+        if (action === 'startWebLogin') {
+          await startNeteaseWebLogin();
           return;
         }
         if (action === 'startQr') {

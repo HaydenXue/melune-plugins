@@ -181,7 +181,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-netease-cloud",
       "name": "网易云源",
-      "version": "1.5.0",
+      "version": "1.6.0",
       "platforms": [
         "android",
         "desktop"
@@ -193,10 +193,10 @@
       "featured": true,
       "presentation": "page",
       "entrySurface": "library",
-      "tagline": "Apple 风格海报墙工作台 · 免登录热榜搜歌/链接直读 · PC type:3 扫码与 4 并发导入",
+      "tagline": "官方网页安全登录（防 -462 风控）· 免登录热榜/链接直读 · 黑胶无损与 4 并发导入",
       "description": "全新无边框 Apple Music 海报墙工作台：开箱免登录浏览网易云官方热榜与曲库直搜，支持粘贴歌单/个人主页链接或 UID 零风控直听及 4 并发迁入弥音；折叠收纳 PC type:3 扫码与 MUSIC_U Cookie 登录，并作为网易云无损音源通道服务解灰与换源。",
       "entry": "index.js",
-      "sha256": "e725bcb48468833e7072b0d6922b0c445470e660ef0e4cfc9f323b8d618d920c",
+      "sha256": "85c59f16c5136bed7ee70e4181d775673ff77b8c0d3416818d3baca785d7cb5d",
       "minAppVersion": "2.8.3-beta.1",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-netease-cloud",
       "permissions": [
@@ -243,7 +243,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-qishui-music",
       "name": "汽水音乐",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "platforms": [
         "android",
         "desktop"
@@ -255,10 +255,10 @@
       "featured": true,
       "presentation": "page",
       "entrySurface": "library",
-      "tagline": "逐跳 302 扫码同步个人歌单 · 分享短链直解 · 沉浸歌单与主搜索集成",
+      "tagline": "官方网页安全登录（零 2046）· 个人红心/自建歌单同步 · 分享短链直解与主搜索",
       "description": "统一 Apple Music 海报墙工作台：纯本地零登录直解汽水音乐 App 分享短链（歌单与单曲），内置汽水 × 抖音热播精选歌单开箱直听并支持 4 并发迁入弥音酷狗曲库；进阶玩家亦可在折叠设置中接入自建开源 qishui-api 解锁个人歌单与高品直连播流。",
       "entry": "index.js",
-      "sha256": "961f88337263bbf18d359568c03051d5ae404d420ed64e2ebfa7943d4de79f27",
+      "sha256": "1f4515a64b4254fe1b044cd28b15bf2e3ea5e64b102a5eed8cbcf76e020e2100",
       "minAppVersion": "2.8.3-beta.1",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qishui-music",
       "permissions": [
@@ -276,7 +276,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-qq-music",
       "name": "QQ音乐",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "platforms": [
         "android",
         "desktop"
@@ -288,10 +288,10 @@
       "featured": true,
       "presentation": "page",
       "entrySurface": "library",
-      "tagline": "微信 / QQ 扫码 + 手机验证码 · 真实头像绿钻与红心/自建/收藏歌单 · 无损播流",
+      "tagline": "微信 / QQ 扫码 + 官方网页安全登录 · 真实头像绿钻与红心/自建/收藏歌单 · 无损播流",
       "description": "纯端侧直连 QQ 音乐 musicu.fcg 接口：统一 Apple Music 海报墙工作台，开箱免登录浏览 QQ 音乐热歌榜/飙升榜/新歌榜并直接搜歌试听，支持粘贴任意 QQ 音乐歌单分享链接 4 并发迁入弥音，亦可折叠导入浏览器 Cookie 解锁个人歌单与高音质播流。",
       "entry": "index.js",
-      "sha256": "7801072e6e2a310283770ec8340beda6048c5eb9fd45f182fc284db84babe969",
+      "sha256": "cc2841978d266e334c8de57b8fa365821bfb6b0029478e696e35caf5aa380be6",
       "minAppVersion": "2.8.3-beta.1",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qq-music",
       "permissions": [

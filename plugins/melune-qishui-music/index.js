@@ -1,11 +1,11 @@
-// melune-qishui-music v1.2.0 (melune-ext/v1)
+// melune-qishui-music v1.3.0 (melune-ext/v1)
 // On-device Qishui Music (汽水音乐 / Soda Music) bridge plugin:
-// - Protocol-verified QR Login (aligned with sodahub-org/libresoda):
-//   * Strict Set-Cookie parser (never splits Expires dates on commas)
-//   * Hop-by-hop redirect_url cookie harvester with followRedirects: false (captures 302 sessionid / sid_tt / sid_guard)
-//   * Full is_confirmed + JSON body session extraction + clear 2046 risk-control fallback guidance
+// - Official In-App WebView Login (`ctx.auth.openWebLogin`) on music.douyin.com/qishui:
+//   * Zero 2046 slider/SMS deadlock (user completes official verification natively inside modal WebView)
+//   * Auto-harvests HttpOnly sessionid / sid_tt / sid_guard cookies and closes automatically
+// - Keeps protocol QR Login (aligned with sodahub-org/libresoda) + zero-login share link parser + Cookie/API fallback
 // - Apple Music Editorial Poster-Wall & Playlist Cover Hero UI (Signature Teal Accent)
-// - Syncs logged-in personal Qishui playlists + zero-login share link/shortlink parser + MELUNE Search Provider & audio.resolver
+// - Syncs logged-in personal Qishui playlists + MELUNE Search Provider & audio.resolver
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
@@ -15,6 +15,8 @@ module.exports = defineMelunePlugin({
     const STORAGE_DEVICE_KEY = 'qishui.device.v1';
     const QISHUI_API_BASE = 'https://api.qishui.com';
     const QISHUI_PC_UA = 'LunaPC/3.0.0(290101097)';
+    const DESKTOP_CHROME_UA =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
     const MOBILE_UA =
       'Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1';
 
@@ -67,6 +69,7 @@ module.exports = defineMelunePlugin({
       cookie: '',
       userId: '',
       nickname: '',
+      avatar: '',
       isVip: false,
     });
     let savedPlaylists = await ctx.storage.get(STORAGE_SAVED_KEY, []);
@@ -94,6 +97,7 @@ module.exports = defineMelunePlugin({
     let apiBaseDraft = prefs.apiBase || '';
     let cookieDraft = auth.cookie || prefs.cookie || '';
     let suggestCookieFallback = false;
+    let webLoginBusy = false;
     let qrState = { imageUrl: '', value: '', status: 'idle', statusText: '' };
     let qrPollGen = 0;
     let importing = { active: false, playlistName: '', done: 0, total: 0, matched: 0, statusText: '' };
@@ -317,10 +321,18 @@ module.exports = defineMelunePlugin({
         const meJson = meRes && meRes.body ? JSON.parse(meRes.body) : null;
         const myInfo = meJson && (meJson.my_info || (meJson.data && meJson.data.my_info));
         if (myInfo && (myInfo.id || myInfo.nickname)) {
+          const avObj = myInfo.medium_avatar_url || myInfo.avatar_url || myInfo.thumb_avatar_url || '';
+          const avUrl =
+            typeof avObj === 'string'
+              ? avObj.replace(/^http:\/\//i, 'https://')
+              : Array.isArray(avObj.urls) && avObj.urls[0] && avObj.uri
+                ? `${avObj.urls[0]}${avObj.uri}~c5_200x200.jpg`.replace(/^http:\/\//i, 'https://')
+                : '';
           auth = {
             cookie,
             userId: String(myInfo.id || auth.userId || ''),
             nickname: String(myInfo.nickname || auth.nickname || '汽水用户'),
+            avatar: avUrl || auth.avatar || '',
             isVip: Boolean(myInfo.is_vip || /vip/i.test(String(myInfo.vip_stage || ''))),
           };
           await ctx.storage.set(STORAGE_AUTH_KEY, auth);
@@ -361,6 +373,77 @@ module.exports = defineMelunePlugin({
         return false;
       } finally {
         loadingUserPlaylists = false;
+        ctx.ui.refreshPanel();
+      }
+    }
+
+    async function startQishuiWebLogin() {
+      if (!ctx.auth || typeof ctx.auth.openWebLogin !== 'function') {
+        ctx.ui.toast('请先更新弥音客户端至 v2.8.3-beta.6 以上，即可使用官方网页安全登录', 3600);
+        return;
+      }
+      if (webLoginBusy) return;
+      stopQrPolling();
+      webLoginBusy = true;
+      qrState = { imageUrl: '', value: '', status: 'waiting', statusText: '正在打开汽水音乐官方网页登录窗口…' };
+      ctx.ui.refreshPanel();
+      try {
+        const res = await ctx.auth.openWebLogin({
+          url: 'https://music.douyin.com/qishui',
+          title: '汽水音乐官方网页登录',
+          cookieUrls: [
+            'https://music.douyin.com/',
+            'https://www.qishui.com/',
+            'https://api.qishui.com/',
+            'https://www.douyin.com/',
+          ],
+          requiredCookieGroups: [['sessionid'], ['sid_tt'], ['sessionid_ss']],
+          userAgent: DESKTOP_CHROME_UA,
+          clearExistingCookies: true,
+        });
+        if (!res || !res.ok) {
+          if (res && res.cancelled) {
+            qrState = { imageUrl: '', value: '', status: 'idle', statusText: '' };
+          } else {
+            qrState = {
+              imageUrl: '',
+              value: '',
+              status: 'error',
+              statusText: (res && res.error) || '网页登录未完成，请重试',
+            };
+            ctx.ui.toast(qrState.statusText, 3200);
+          }
+          ctx.ui.refreshPanel();
+          return;
+        }
+        const captured = String(res.cookie || '').trim();
+        if (!captured) {
+          throw new Error('已关闭登录窗口但未采集到有效会话 Cookie');
+        }
+        suggestCookieFallback = false;
+        auth = { ...auth, cookie: captured };
+        prefs = { ...prefs, cookie: captured };
+        cookieDraft = captured;
+        await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+        await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
+        qrState = { imageUrl: '', value: '', status: 'idle', statusText: '' };
+        activeTab = 'browse';
+        ctx.ui.haptic('success');
+        ctx.ui.toast('汽水音乐官方网页登录成功，正在同步个人歌单…');
+        const synced = await fetchQishuiProfileAndPlaylists();
+        if (synced && auth.nickname) {
+          ctx.ui.toast(`已同步汽水账号：${auth.nickname}${userPlaylists.length ? `（${userPlaylists.length} 个歌单）` : ''}`);
+        }
+      } catch (e) {
+        qrState = {
+          imageUrl: '',
+          value: '',
+          status: 'error',
+          statusText: `官方网页登录失败：${(e && e.message) || '请重试'}`,
+        };
+        ctx.ui.toast(qrState.statusText, 3400);
+      } finally {
+        webLoginBusy = false;
         ctx.ui.refreshPanel();
       }
     }
@@ -441,9 +524,9 @@ module.exports = defineMelunePlugin({
                   ...qrState,
                   status: 'error',
                   statusText:
-                    '触发抖音/汽水二次安全校验（2046），纯协议通道无法完成滑块验证。建议直接使用上方「分享链接直解」，或在下方折叠区粘贴浏览器 Cookie 一步登录。',
+                    '触发抖音/汽水二次安全校验（2046），纯协议扫码无法弹出官方滑块。请直接点击下方「官方网页安全登录（零 2046）」一键登录！',
                 };
-                ctx.ui.toast('触发汽水二次验证 (2046)，已展开下方 Cookie 兜底入口', 3600);
+                ctx.ui.toast('触发汽水 2046 安全校验，请改用「官方网页安全登录」', 3600);
                 ctx.ui.refreshPanel();
                 return;
               }
@@ -1244,6 +1327,7 @@ module.exports = defineMelunePlugin({
                       type: 'hero-banner',
                       compact: true,
                       tone: 'teal',
+                      avatarUrl: auth.avatar || undefined,
                       title: (auth && auth.nickname) || '汽水音乐用户',
                       badge: auth && auth.isVip ? '汽水 VIP' : '已登录',
                       subtitle: `已同步 ${userPlaylists.length} 个个人歌单 · 无感桥接弥音无损音源`,
@@ -1256,8 +1340,8 @@ module.exports = defineMelunePlugin({
                       tone: 'teal',
                       title: '汽水音乐已就绪',
                       badge: '免登录直解',
-                      subtitle: '抖音 / 汽水扫码同步红心歌单，或直接粘贴分享链接收听',
-                      primaryAction: { label: '扫码/链接', action: 'switchTab', payload: { value: 'connect' } },
+                      subtitle: '一键官方网页登录同步红心与自建歌单，或粘贴分享链接直听',
+                      primaryAction: { label: '去登录', action: 'switchTab', payload: { value: 'connect' } },
                     },
               ],
             });
@@ -1408,6 +1492,7 @@ module.exports = defineMelunePlugin({
                 {
                   type: 'hero-banner',
                   tone: 'teal',
+                  avatarUrl: auth.avatar || undefined,
                   title: (auth && auth.nickname) || '已登录汽水音乐',
                   subtitle: auth && auth.isVip
                     ? '汽水 VIP 已连接 · 已自动同步你的个人「我喜欢」与自建歌单，播放无缝桥接弥音无损音源。'
@@ -1430,8 +1515,8 @@ module.exports = defineMelunePlugin({
                   compact: true,
                   tone: 'teal',
                   title: '连接汽水音乐账号',
-                  subtitle: '抖音 / 汽水 App 扫码同步个人歌单；也可直接粘贴分享链接免登录直听',
-                  badge: '纯端侧通行证',
+                  subtitle: '推荐内置「官方网页安全登录」，原生支持抖音授权/短信/滑块校验并自动回传会话，彻底告别 2046',
+                  badge: '零 2046 · 推荐',
                 },
                 ...(qrState.imageUrl || qrState.value
                   ? [
@@ -1442,7 +1527,7 @@ module.exports = defineMelunePlugin({
                         imageUrl: qrState.imageUrl || undefined,
                         title: '抖音 / 汽水音乐 App 扫码登录',
                         statusText: qrState.statusText,
-                        subtitle: '扫码确认后将自动逐跳采集会话凭证；如命中 2046 风控可使用下方 Cookie 兜底。',
+                        subtitle: '扫码确认后将自动采集凭证；如触发 2046 滑块校验，请直接点击「官方网页安全登录」。',
                         actionLabel: '刷新二维码',
                         action: 'startQr',
                       },
@@ -1452,7 +1537,15 @@ module.exports = defineMelunePlugin({
                     : []),
                 {
                   type: 'button-row',
-                  buttons: [{ id: 'qsStartQr', label: '生成汽水扫码登录二维码', action: 'startQr', variant: 'primary' }],
+                  buttons: [
+                    {
+                      id: 'qsWebLogin',
+                      label: webLoginBusy ? '登录窗已打开…' : '网页安全登录',
+                      action: 'startWebLogin',
+                      variant: 'primary',
+                    },
+                    { id: 'qsStartQr', label: '扫码登录', action: 'startQr', variant: 'secondary' },
+                  ],
                 },
               ],
             });
@@ -1548,6 +1641,10 @@ module.exports = defineMelunePlugin({
           ctx.ui.refreshPanel();
           return;
         }
+        if (action === 'startWebLogin') {
+          await startQishuiWebLogin();
+          return;
+        }
         if (action === 'startQr') {
           await startQishuiQrLogin();
           return;
@@ -1559,7 +1656,7 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'logout') {
           stopQrPolling();
-          auth = { cookie: '', userId: '', nickname: '', isVip: false };
+          auth = { cookie: '', userId: '', nickname: '', avatar: '', isVip: false };
           prefs = { ...prefs, cookie: '' };
           cookieDraft = '';
           userPlaylists = [];

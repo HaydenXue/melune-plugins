@@ -2,7 +2,7 @@
   "protocol": "melune-ext/v1",
   "id": "melune-qishui-music",
   "name": "汽水音乐",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "platforms": [
     "android",
     "desktop"
@@ -14,10 +14,10 @@
   "featured": true,
   "presentation": "page",
   "entrySurface": "library",
-  "tagline": "逐跳 302 扫码同步个人歌单 · 分享短链直解 · 沉浸歌单与主搜索集成",
+  "tagline": "官方网页安全登录（零 2046）· 个人红心/自建歌单同步 · 分享短链直解与主搜索",
   "description": "统一 Apple Music 海报墙工作台：纯本地零登录直解汽水音乐 App 分享短链（歌单与单曲），内置汽水 × 抖音热播精选歌单开箱直听并支持 4 并发迁入弥音酷狗曲库；进阶玩家亦可在折叠设置中接入自建开源 qishui-api 解锁个人歌单与高品直连播流。",
   "entry": "index.js",
-  "sha256": "961f88337263bbf18d359568c03051d5ae404d420ed64e2ebfa7943d4de79f27",
+  "sha256": "1f4515a64b4254fe1b044cd28b15bf2e3ea5e64b102a5eed8cbcf76e020e2100",
   "minAppVersion": "2.8.3-beta.1",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qishui-music",
   "permissions": [

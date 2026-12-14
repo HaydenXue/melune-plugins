@@ -1,5 +1,6 @@
-// melune-qq-music v1.3.0 (melune-ext/v1)
-// On-device QQ Music bridge plugin powered by official Android musicu.fcg CGI:
+// melune-qq-music v1.4.0 (melune-ext/v1)
+// On-device QQ Music bridge plugin powered by official Android musicu.fcg CGI + In-App WebView Login:
+// - Official In-App WebView Login (`ctx.auth.openWebLogin`) on y.qq.com (fallback alongside WeChat/QQ QR & SMS)
 // - Protocol-verified QR Login (aligned with luren-dc/QQMusicApi):
 //   * Precision-safe 64-bit str_musicid & camelCase encryptUin extraction (fixes WeChat login ID corruption!)
 //   * WeChat QR: music.login.LoginServer/Login with Android comm + tmeLoginType=1
@@ -82,6 +83,7 @@ module.exports = defineMelunePlugin({
     let smsStatusText = '';
     let smsSending = false;
     let smsSentAt = 0;
+    let webLoginBusy = false;
     let qrState = { channel: 'wx', imageUrl: '', status: 'idle', statusText: '' };
     let qrPollGen = 0;
     let importing = { active: false, playlistName: '', done: 0, total: 0, matched: 0, statusText: '' };
@@ -435,6 +437,96 @@ module.exports = defineMelunePlugin({
       } catch (e) {
         smsStatusText = (e && e.message) || '手机验证码登录失败，请重试';
         ctx.ui.toast(smsStatusText, 3600);
+        ctx.ui.refreshPanel();
+      }
+    }
+
+    async function startQqWebLogin() {
+      if (!ctx.auth || typeof ctx.auth.openWebLogin !== 'function') {
+        ctx.ui.toast('请先更新弥音客户端至 v2.8.3-beta.6 以上，即可使用官方网页安全登录', 3600);
+        return;
+      }
+      if (webLoginBusy) return;
+      stopQrPolling();
+      webLoginBusy = true;
+      qrState = { channel: 'wx', imageUrl: '', status: 'waiting', statusText: '正在打开 QQ 音乐官方网页登录窗口…' };
+      ctx.ui.refreshPanel();
+      try {
+        const res = await ctx.auth.openWebLogin({
+          url: 'https://y.qq.com/',
+          title: 'QQ 音乐官方网页登录',
+          cookieUrls: [
+            'https://y.qq.com/',
+            'https://u.y.qq.com/',
+            'https://c.y.qq.com/',
+            'https://qq.com/',
+          ],
+          requiredCookieGroups: [
+            ['qqmusic_key', 'uin'],
+            ['qm_keyst', 'uin'],
+            ['qqmusic_key', 'qqmusic_uin'],
+            ['qm_keyst', 'qqmusic_uin'],
+            ['qqmusic_key', 'wxuin'],
+            ['qm_keyst', 'wxuin'],
+          ],
+          userAgent: QQ_UA,
+          clearExistingCookies: true,
+        });
+        if (!res || !res.ok) {
+          if (res && res.cancelled) {
+            qrState = { channel: 'wx', imageUrl: '', status: 'idle', statusText: '' };
+          } else {
+            qrState = {
+              channel: 'wx',
+              imageUrl: '',
+              status: 'error',
+              statusText: (res && res.error) || '网页登录未完成，请重试',
+            };
+            ctx.ui.toast(qrState.statusText, 3200);
+          }
+          ctx.ui.refreshPanel();
+          return;
+        }
+        const rawCookie = String(res.cookie || '').trim();
+        const ck = res.cookies || {};
+        const rawUin = String(ck.qqmusic_uin || ck.wxuin || ck.uin || ck.p_uin || '').replace(/^o/i, '').replace(/\D/g, '');
+        const rawKey = String(ck.qqmusic_key || ck.qm_keyst || '').trim();
+        const rawEuin = String(ck.euin || ck.encryptUin || '').trim();
+        if (!rawUin || !rawKey) {
+          throw new Error('已关闭登录窗口但未采集到完整 qqmusic_key / uin，请重试');
+        }
+        const effectiveLoginType = inferLoginType(Number(ck.tmeLoginType || 0), rawKey);
+        profileSyncError = '';
+        auth = {
+          uin: rawUin,
+          qqmusicKey: rawKey,
+          refreshKey: '',
+          encryptUin: rawEuin,
+          loginType: effectiveLoginType,
+          rawCookie,
+          nickname: effectiveLoginType === 1 ? '微信 QQ 音乐用户' : `QQ ${rawUin}`,
+          avatar: '',
+          vipLabel: '',
+        };
+        await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+        qrState = { channel: effectiveLoginType === 2 ? 'qq' : 'wx', imageUrl: '', status: 'idle', statusText: '' };
+        activeTab = 'browse';
+        ctx.ui.haptic('success');
+        ctx.ui.toast('QQ 音乐官方网页登录成功，正在同步昵称、绿钻与个人歌单…');
+        await loadUserQqPlaylists(auth.uin);
+        if (auth.nickname && auth.nickname !== '微信 QQ 音乐用户') {
+          ctx.ui.toast(`已同步账号：${auth.nickname}${userPlaylists.length ? `（${userPlaylists.length} 个歌单）` : ''}`);
+        }
+      } catch (e) {
+        qrState = {
+          channel: 'wx',
+          imageUrl: '',
+          status: 'error',
+          statusText: `官方网页登录失败：${(e && e.message) || '请重试'}`,
+        };
+        ctx.ui.toast(qrState.statusText, 3400);
+      } finally {
+        webLoginBusy = false;
         ctx.ui.refreshPanel();
       }
     }
@@ -1871,8 +1963,14 @@ module.exports = defineMelunePlugin({
                 {
                   type: 'button-row',
                   buttons: [
-                    { id: 'qqStartWxQr', label: '微信扫码（推荐）', action: 'startWxQr', variant: 'primary' },
-                    { id: 'qqStartQqQr', label: 'QQ 扫码登录', action: 'startQqQr', variant: 'secondary' },
+                    { id: 'qqStartWxQr', label: '微信扫码', action: 'startWxQr', variant: 'primary' },
+                    { id: 'qqStartQqQr', label: 'QQ 扫码', action: 'startQqQr', variant: 'secondary' },
+                    {
+                      id: 'qqWebLogin',
+                      label: webLoginBusy ? '已打开…' : '网页登录',
+                      action: 'startWebLogin',
+                      variant: 'secondary',
+                    },
                   ],
                 },
               ],
@@ -1990,6 +2088,10 @@ module.exports = defineMelunePlugin({
           activeTab = String(payload.value);
           if (activeTab !== 'connect') stopQrPolling();
           ctx.ui.refreshPanel();
+          return;
+        }
+        if (action === 'startWebLogin') {
+          await startQqWebLogin();
           return;
         }
         if (action === 'startWxQr') {
