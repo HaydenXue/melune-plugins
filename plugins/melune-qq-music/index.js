@@ -1,10 +1,12 @@
-// melune-qq-music v1.2.0 (melune-ext/v1)
-// On-device QQ Music bridge plugin powered by musicu.fcg + c.y.qq.com:
+// melune-qq-music v1.3.0 (melune-ext/v1)
+// On-device QQ Music bridge plugin powered by official Android musicu.fcg CGI:
 // - Protocol-verified QR Login (aligned with luren-dc/QQMusicApi):
+//   * Precision-safe 64-bit str_musicid & camelCase encryptUin extraction (fixes WeChat login ID corruption!)
 //   * WeChat QR: music.login.LoginServer/Login with Android comm + tmeLoginType=1
 //   * QQ QR: check_sig (no-redirect) -> graph.qq.com/oauth2.0/authorize -> QQConnectLogin.LoginServer/QQLogin (tmeLoginType=2)
 //   * Phone SMS Verification Login: SendPhoneAuthCode + Login (tmeLoginMethod=3, tmeLoginType=0)
-//   * Cookie fallback + zero-login shared playlist reader
+//   * Real Profile, Avatar, VIP badge & Created/Liked/Collected/Private Playlists via Android CGI:
+//     GetPlaylistByUin + GetHomepageHeader + vip_login_base + CgiGetPlaylistFavInfo + CgiGetDiss
 // - Apple Music Editorial Poster-Wall & Playlist Cover Hero UI
 // - Registers MELUNE main Search Bar provider & audio.resolver (FLAC/320K vkey + cross-source fallback)
 
@@ -55,6 +57,7 @@ module.exports = defineMelunePlugin({
       rawCookie: '',
       nickname: '',
       avatar: '',
+      vipLabel: '',
     });
     let savedPlaylists = await ctx.storage.get(STORAGE_SAVED_KEY, []);
     let prefs = await ctx.storage.get(STORAGE_PREFS_KEY, {
@@ -66,6 +69,7 @@ module.exports = defineMelunePlugin({
     let chartCards = QQ_CHARTS.map((c) => ({ ...c }));
     let userPlaylists = [];
     let loadingUserPlaylists = false;
+    let profileSyncError = '';
     let selectedPlaylist = null;
     let searchQuery = '';
     let searching = false;
@@ -146,9 +150,34 @@ module.exports = defineMelunePlugin({
       return h & 0x7fffffff;
     }
 
-    function buildAndroidLoginComm(extra = {}) {
-      const uidPart = (auth && auth.uin) || deviceProfile.guid;
-      return {
+    function inferLoginType(explicitType, musickey) {
+      const n = Number(explicitType || 0);
+      if (n === 1 || n === 2 || n === 6) return n;
+      const key = String(musickey || '');
+      if (key.startsWith('W_X')) return 1;
+      if (key.startsWith('Q_H_L')) return 2;
+      return n > 0 ? n : 2;
+    }
+
+    function normalizeHttpsUrl(rawUrl) {
+      const clean = String(rawUrl || '').trim();
+      if (!clean) return '';
+      return clean.replace(/^http:\/\//i, 'https://');
+    }
+
+    function extractExactRawMusicId(rawBody) {
+      const strMatch = /"str_musicid"\s*:\s*"(\d+)"/.exec(String(rawBody || ''));
+      if (strMatch && strMatch[1]) return strMatch[1];
+      const numMatch = /"musicid"\s*:\s*(\d{5,})/.exec(String(rawBody || ''));
+      if (numMatch && numMatch[1]) return numMatch[1];
+      return '';
+    }
+
+    function buildAndroidComm(extra = {}) {
+      const hasAuth = Boolean(auth && auth.uin && auth.qqmusicKey);
+      const uinStr = hasAuth ? String(auth.uin).trim() : '';
+      const uidPart = uinStr || deviceProfile.guid;
+      const comm = {
         ct: '11',
         cv: '20090008',
         v: '20090008',
@@ -160,8 +189,54 @@ module.exports = defineMelunePlugin({
         udid: deviceProfile.guid,
         os_ver: '14',
         phonetype: 'Pixel 8',
-        ...extra,
       };
+      if (hasAuth) {
+        comm.qq = uinStr;
+        comm.authst = String(auth.qqmusicKey).trim();
+        const lt = inferLoginType(auth.loginType, auth.qqmusicKey);
+        if (lt > 0) comm.tmeLoginType = String(lt);
+      }
+      for (const [k, v] of Object.entries(extra || {})) {
+        if (v === undefined || v === null || v === '') {
+          delete comm[k];
+        } else {
+          comm[k] = String(v);
+        }
+      }
+      return comm;
+    }
+
+    function buildAndroidLoginComm(extra = {}) {
+      return buildAndroidComm({ qq: '', authst: '', tmeLoginType: '', ...extra });
+    }
+
+    async function musicuAndroidBatchPost(requestsMap, commExtra = {}) {
+      const payload = {
+        comm: buildAndroidComm(commExtra),
+        ...requestsMap,
+      };
+      const headers = {
+        'User-Agent': QQ_ANDROID_UA,
+        'Content-Type': 'application/json',
+      };
+      if (auth && (auth.rawCookie || (auth.uin && auth.qqmusicKey))) {
+        headers.Cookie =
+          auth.rawCookie ||
+          `uin=${auth.uin}; qqmusic_uin=${auth.uin}; qqmusic_key=${auth.qqmusicKey}; qm_keyst=${auth.qqmusicKey}; tmeLoginType=${inferLoginType(auth.loginType, auth.qqmusicKey)}`;
+      }
+      const res = await ctx.http.request({
+        method: 'POST',
+        url: 'https://u.y.qq.com/cgi-bin/musicu.fcg',
+        headers,
+        body: JSON.stringify(payload),
+        connectTimeoutMs: 7000,
+        readTimeoutMs: 12000,
+      });
+      try {
+        return res && res.body ? JSON.parse(res.body) : null;
+      } catch {
+        return null;
+      }
     }
 
     function describeQqLoginError(code, data) {
@@ -198,9 +273,10 @@ module.exports = defineMelunePlugin({
         connectTimeoutMs: 7000,
         readTimeoutMs: 12000,
       });
+      const rawBody = String((res && res.body) || '');
       let parsed = null;
       try {
-        parsed = res && res.body ? JSON.parse(res.body) : null;
+        parsed = rawBody ? JSON.parse(rawBody) : null;
       } catch {
         parsed = null;
       }
@@ -208,25 +284,40 @@ module.exports = defineMelunePlugin({
       if (!reqNode || typeof reqNode !== 'object') {
         throw new Error(`QQ 音乐登录服务返回异常（HTTP ${res ? res.status : 0}），请检查网络后重试`);
       }
+      const exactMusicId = extractExactRawMusicId(rawBody);
+      if (exactMusicId && reqNode.data && typeof reqNode.data === 'object') {
+        reqNode.data._exactMusicId = exactMusicId;
+      }
       return reqNode;
     }
 
     async function finalizeQqLoginData(data, loginType) {
-      const uin = String((data && (data.musicid || data.str_musicid || data.uin)) || '').trim();
+      // CRITICAL: Read str_musicid / raw-regex exact ID FIRST!
+      // WeChat musicid is an unsigned 64-bit integer (> Number.MAX_SAFE_INTEGER), so JS JSON.parse corrupts data.musicid!
+      const uin = String(
+        (data && (data.str_musicid || data._exactMusicId || data.musicid || data.uin)) || '',
+      )
+        .replace(/\D/g, '')
+        .trim();
       const musickey = String((data && (data.musickey || data.qqmusic_key || data.qm_keyst)) || '').trim();
       if (!uin || !musickey) {
         throw new Error('登录已响应但未返回完整 musickey，请刷新重试或改用 Cookie 兜底');
       }
-      const refreshKey = String((data && data.refresh_key) || '').trim();
-      const encryptUin = String((data && data.encrypt_uin) || '').trim();
-      const nickname = String((data && (data.nick || data.nickname)) || `QQ ${uin}`).trim();
-      const avatar = String((data && (data.headpic || data.avatar)) || '').replace(/^http:\/\//i, 'https://');
+      const effectiveLoginType = inferLoginType(
+        (data && (data.loginType || data.login_type)) || loginType,
+        musickey,
+      );
+      const refreshKey = String((data && (data.refresh_key || data.refreshKey)) || '').trim();
+      // Upstream Tencent LoginServer returns camelCase `encryptUin` (NOT `encrypt_uin`)!
+      const encryptUin = String((data && (data.encryptUin || data.encrypt_uin || data.euin)) || '').trim();
+      const initialNick = String((data && (data.nick || data.nickname)) || '').trim();
+      const initialAvatar = normalizeHttpsUrl(data && (data.headpic || data.avatar));
       const cookieParts = [
         `uin=${uin}`,
         `qqmusic_uin=${uin}`,
         `qqmusic_key=${musickey}`,
         `qm_keyst=${musickey}`,
-        `tmeLoginType=${loginType}`,
+        `tmeLoginType=${effectiveLoginType}`,
       ];
       if (encryptUin) cookieParts.push(`euin=${encryptUin}`);
       auth = {
@@ -234,20 +325,25 @@ module.exports = defineMelunePlugin({
         qqmusicKey: musickey,
         refreshKey,
         encryptUin,
-        loginType,
+        loginType: effectiveLoginType,
         rawCookie: cookieParts.join('; '),
-        nickname,
-        avatar,
+        nickname: initialNick || (effectiveLoginType === 1 ? '微信 QQ 音乐用户' : `QQ ${uin}`),
+        avatar: initialAvatar,
+        vipLabel: '',
       };
       await ctx.storage.set(STORAGE_AUTH_KEY, auth);
       stopQrPolling();
-      qrState = { channel: loginType === 2 ? 'qq' : 'wx', imageUrl: '', status: 'idle', statusText: '' };
+      qrState = { channel: effectiveLoginType === 2 ? 'qq' : 'wx', imageUrl: '', status: 'idle', statusText: '' };
       smsStatusText = '';
       smsCodeInput = '';
+      profileSyncError = '';
       activeTab = 'browse';
       ctx.ui.haptic('success');
-      ctx.ui.toast(`QQ 音乐登录成功：${nickname}`);
+      ctx.ui.toast('QQ 音乐登录成功，正在同步昵称、绿钻与个人歌单…');
       await loadUserQqPlaylists(auth.uin);
+      if (auth.nickname && auth.nickname !== '微信 QQ 音乐用户') {
+        ctx.ui.toast(`已同步账号：${auth.nickname}${userPlaylists.length ? `（${userPlaylists.length} 个歌单）` : ''}`);
+      }
       ctx.ui.refreshPanel();
     }
 
@@ -657,7 +753,7 @@ module.exports = defineMelunePlugin({
 
     function albumMidToCover(albumMid) {
       const m = String(albumMid || '').trim();
-      return m ? `https://y.qq.com/music/photo_new/T002R300x300M000${m}.jpg` : '';
+      return m ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${m}.jpg` : '';
     }
 
     function normalizeQqSong(raw) {
@@ -668,7 +764,7 @@ module.exports = defineMelunePlugin({
       const singers = Array.isArray(raw.singer)
         ? raw.singer.map((s) => String((s && (s.name || s.title)) || '').trim()).filter(Boolean)
         : [];
-      const albumMid = String((raw.album && raw.album.mid) || raw.albummid || '').trim();
+      const albumMid = String((raw.album && (raw.album.mid || raw.album.pmid)) || raw.albummid || '').trim();
       const albumName = String((raw.album && (raw.album.name || raw.album.title)) || raw.albumname || '').trim();
       const mediaMid = String((raw.file && raw.file.media_mid) || raw.strMediaMid || mid).trim();
       return {
@@ -752,8 +848,69 @@ module.exports = defineMelunePlugin({
       }
     }
 
-    async function fetchQqPlaylistById(disstid) {
-      const url = `https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&disstid=${encodeURIComponent(disstid)}&format=json&inCharset=utf8&outCharset=utf-8`;
+    async function fetchQqPlaylistById(disstid, options = {}) {
+      const numTid = Number(String(disstid || '').replace(/\D/g, '') || 0);
+      const numDirId = Number(options.dirId || 0);
+      const fallbackName = String(options.fallbackName || 'QQ 音乐歌单');
+      const fallbackCover = normalizeHttpsUrl(options.fallbackCover || '');
+
+      // Primary: Official Android CGI music.srfDissInfo.DissInfo/CgiGetDiss
+      // Supports private playlists, WeChat logins, AND "我喜欢" (dirid=201)!
+      try {
+        const baseParam = {
+          disstid: numDirId === 201 && !numTid ? 0 : numTid,
+          dirid: numDirId,
+          tag: 1,
+          song_begin: 0,
+          song_num: 150,
+          userinfo: 1,
+          orderlist: 1,
+          onlysong: 0,
+          ...(auth && auth.encryptUin ? { enc_host_uin: auth.encryptUin } : {}),
+        };
+        const firstJson = await musicuAndroidBatchPost({
+          diss: {
+            module: 'music.srfDissInfo.DissInfo',
+            method: 'CgiGetDiss',
+            param: baseParam,
+          },
+        });
+        const dissNode = firstJson && firstJson.diss;
+        const dissData = dissNode && Number(dissNode.code || 0) === 0 ? dissNode.data : null;
+        if (dissData && (Array.isArray(dissData.songlist) || dissData.dirinfo)) {
+          const dirinfo = dissData.dirinfo || {};
+          const rawSongs = Array.isArray(dissData.songlist) ? [...dissData.songlist] : [];
+          const totalSongNum = Number(dissData.total_song_num || rawSongs.length || 0);
+          if (totalSongNum > rawSongs.length && rawSongs.length >= 150) {
+            const page2Json = await musicuAndroidBatchPost({
+              diss: {
+                module: 'music.srfDissInfo.DissInfo',
+                method: 'CgiGetDiss',
+                param: { ...baseParam, song_begin: rawSongs.length, song_num: 150, userinfo: 0, tag: 0 },
+              },
+            }).catch(() => null);
+            const more = page2Json && page2Json.diss && page2Json.diss.data && page2Json.diss.data.songlist;
+            if (Array.isArray(more) && more.length) rawSongs.push(...more);
+          }
+          const tracks = rawSongs.map(normalizeQqSong).filter(Boolean);
+          const resolvedId = String(dirinfo.id || dirinfo.tid || disstid || (numDirId ? `dir_${numDirId}` : ''));
+          return {
+            id: resolvedId,
+            tid: Number(dirinfo.id || dirinfo.tid || numTid || 0),
+            dirId: Number(dirinfo.dirid || dirinfo.dirId || numDirId || 0),
+            name: String(dirinfo.title || dirinfo.dissname || dirinfo.dirName || fallbackName),
+            coverUrl: normalizeHttpsUrl(dirinfo.picurl || dirinfo.picUrl || dirinfo.logo || fallbackCover),
+            tracks,
+          };
+        }
+      } catch {
+        // fall through to legacy public web endpoint
+      }
+
+      if (!numTid) {
+        throw new Error('无法读取该 QQ 音乐歌单，请确认已登录有效账号');
+      }
+      const url = `https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&disstid=${encodeURIComponent(numTid)}&format=json&inCharset=utf8&outCharset=utf-8`;
       const res = await ctx.http.request({
         method: 'GET',
         url,
@@ -766,38 +923,49 @@ module.exports = defineMelunePlugin({
       if (!cd) throw new Error('无法读取该 QQ 音乐歌单，请确认链接正确且歌单公开');
       const tracks = (Array.isArray(cd.songlist) ? cd.songlist : []).map(normalizeQqSong).filter(Boolean);
       return {
-        id: String(cd.disstid || disstid),
-        name: String(cd.dissname || 'QQ 音乐歌单'),
-        coverUrl: String(cd.logo || '').replace(/^http:\/\//i, 'https://'),
+        id: String(cd.disstid || numTid),
+        tid: numTid,
+        dirId: numDirId,
+        name: String(cd.dissname || fallbackName),
+        coverUrl: normalizeHttpsUrl(cd.logo || fallbackCover),
         tracks,
       };
     }
 
-    async function openQqPlaylist(disstid, fallbackName) {
+    async function openQqPlaylist(disstid, fallbackName, extra = {}) {
+      const keyId = String(disstid || (extra.dirId ? `dir_${extra.dirId}` : ''));
       selectedPlaylist = {
-        id: String(disstid),
+        id: keyId,
+        tid: Number(extra.tid || String(disstid || '').replace(/\D/g, '') || 0),
+        dirId: Number(extra.dirId || 0),
         name: fallbackName || 'QQ 音乐歌单',
-        coverUrl: '',
+        coverUrl: normalizeHttpsUrl(extra.coverUrl || ''),
         tracks: [],
         loading: true,
       };
       activeTab = 'browse';
       ctx.ui.refreshPanel();
       try {
-        const res = await fetchQqPlaylistById(disstid);
-        if (selectedPlaylist && selectedPlaylist.id === String(disstid)) {
-          selectedPlaylist = { ...res, loading: false };
+        const res = await fetchQqPlaylistById(extra.tid || disstid, {
+          dirId: extra.dirId,
+          fallbackName,
+          fallbackCover: extra.coverUrl,
+        });
+        if (selectedPlaylist && selectedPlaylist.id === keyId) {
+          selectedPlaylist = { ...res, id: keyId, loading: false };
         }
-        // Save to recent pinned QQ playlists for instant re-open
-        const nextSaved = [
-          { id: res.id, name: res.name, coverUrl: res.coverUrl, trackCount: res.tracks.length },
-          ...savedPlaylists.filter((p) => p.id !== res.id),
-        ].slice(0, 12);
-        savedPlaylists = nextSaved;
-        await ctx.storage.set(STORAGE_SAVED_KEY, nextSaved);
+        // Save non-personal public playlists to recent pinned list for instant re-open
+        if (res.tid > 0 && !extra.dirId) {
+          const nextSaved = [
+            { id: String(res.tid), tid: res.tid, dirId: 0, name: res.name, coverUrl: res.coverUrl, trackCount: res.tracks.length },
+            ...savedPlaylists.filter((p) => String(p.id) !== String(res.tid)),
+          ].slice(0, 12);
+          savedPlaylists = nextSaved;
+          await ctx.storage.set(STORAGE_SAVED_KEY, nextSaved);
+        }
       } catch (e) {
         ctx.ui.toast(`加载歌单失败：${(e && e.message) || '请检查网络'}`);
-        if (selectedPlaylist && selectedPlaylist.id === String(disstid)) {
+        if (selectedPlaylist && selectedPlaylist.id === keyId) {
           selectedPlaylist = { ...selectedPlaylist, loading: false };
         }
       } finally {
@@ -805,54 +973,218 @@ module.exports = defineMelunePlugin({
       }
     }
 
+    function formatQqVipLabel(vipData) {
+      if (!vipData || typeof vipData !== 'object') return '';
+      const id = vipData.identity && typeof vipData.identity === 'object' ? vipData.identity : {};
+      const level = Number(id.level || 0);
+      const lvlSuffix = level > 0 ? ` Lv.${level}` : '';
+      if (Number(vipData.svip || 0) > 0) return `超级会员${lvlSuffix}`;
+      if (Number(id.HugeVip || id.huge_vip || 0) > 0) return `豪华绿钻${lvlSuffix}`;
+      if (Number(id.vip || 0) > 0) return `绿钻 VIP${lvlSuffix}`;
+      return '';
+    }
+
+    function mapCreatedPlaylistItem(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      if (raw.invalid === true) return null;
+      const dirId = Number(raw.dirId ?? raw.dirid ?? 0);
+      const tid = Number(raw.tid ?? raw.id ?? raw.dissid ?? 0);
+      const dirShow = raw.dirShow === undefined ? 1 : Number(raw.dirShow);
+      if (dirShow === 0 && dirId !== 201) return null;
+      if (!tid && dirId !== 201) return null;
+      const name = String(raw.dirName || raw.title || raw.dissname || raw.name || (dirId === 201 ? '我喜欢' : '自建歌单')).trim();
+      const coverUrl = normalizeHttpsUrl(raw.bigpicUrl || raw.picUrl || raw.picurl || raw.albumPicUrl || raw.logo || '');
+      const trackCount = Math.max(0, Number(raw.songNum ?? raw.songnum ?? raw.song_cnt ?? 0) || 0);
+      return {
+        id: tid ? String(tid) : `dir_${dirId}`,
+        tid,
+        dirId,
+        name,
+        coverUrl,
+        trackCount,
+        badge: dirId === 201 ? '红心' : '自建',
+      };
+    }
+
+    function mapFavPlaylistItem(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      const tid = Number(raw.tid ?? raw.id ?? raw.dissid ?? 0);
+      if (!tid) return null;
+      const name = String(raw.title || raw.dirName || raw.dissname || raw.name || '收藏歌单').trim();
+      const coverUrl = normalizeHttpsUrl(raw.picUrl || raw.picurl || raw.albumPicUrl || raw.logo || '');
+      const trackCount = Math.max(0, Number(raw.songNum ?? raw.songnum ?? raw.song_cnt ?? 0) || 0);
+      return {
+        id: String(tid),
+        tid,
+        dirId: 0,
+        name,
+        coverUrl,
+        trackCount,
+        badge: '收藏',
+      };
+    }
+
     async function loadUserQqPlaylists(targetUinOverride) {
       const targetUin = String(targetUinOverride || (auth && auth.uin) || '').replace(/\D/g, '');
       if (!targetUin) return false;
       loadingUserPlaylists = true;
+      profileSyncError = '';
       ctx.ui.refreshPanel();
       try {
-        const res = await ctx.http.request({
-          method: 'GET',
-          url: `https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?cid=205360838&ct=20&userid=${encodeURIComponent(targetUin)}&reqfrom=1&reqtype=0&format=json`,
-          headers: buildQqHeaders(),
-          connectTimeoutMs: 7000,
-          readTimeoutMs: 12000,
-        });
-        const json = res && res.body ? JSON.parse(res.body) : null;
-        const data = json && json.data;
-        const creatorNick = String((data && data.creator && data.creator.nick) || auth.nickname || `QQ ${targetUin}`);
-        const created = (data && data.mydiss && Array.isArray(data.mydiss.list) && data.mydiss.list) || [];
-        const mymusic = (data && Array.isArray(data.mymusic) && data.mymusic) || [];
-        const mapped = [];
-        for (const m of mymusic) {
-          if (m && m.id && Number(m.num0 || 0) > 0) {
-            mapped.push({
-              id: String(m.id),
-              name: String(m.title || '我喜欢'),
-              coverUrl: String(m.laypic || m.picurl || '').replace(/^http:\/\//i, 'https://'),
-              trackCount: Number(m.num0 || 0),
-              badge: '红心',
-            });
+        const batchReq = {
+          req_created: {
+            module: 'music.musicasset.PlaylistBaseRead',
+            method: 'GetPlaylistByUin',
+            param: { uin: targetUin },
+          },
+        };
+        if (auth && auth.qqmusicKey) {
+          batchReq.req_vip = {
+            module: 'VipLogin.VipLoginInter',
+            method: 'vip_login_base',
+            param: {},
+          };
+        }
+        let knownEuin = String((auth && auth.encryptUin) || '').trim();
+        if (knownEuin) {
+          batchReq.req_home = {
+            module: 'music.UnifiedHomepage.UnifiedHomepageSrv',
+            method: 'GetHomepageHeader',
+            param: { uin: knownEuin, IsQueryTabDetail: 1 },
+          };
+          batchReq.req_fav = {
+            module: 'music.musicasset.PlaylistFavRead',
+            method: 'CgiGetPlaylistFavInfo',
+            param: { uin: knownEuin, offset: 0, size: 50 },
+          };
+        }
+
+        const json = await musicuAndroidBatchPost(batchReq);
+        const createdNode = json && json.req_created;
+        const createdRaw =
+          createdNode && Number(createdNode.code || 0) === 0 && createdNode.data && Array.isArray(createdNode.data.v_playlist)
+            ? createdNode.data.v_playlist
+            : [];
+        const createdMapped = createdRaw.map(mapCreatedPlaylistItem).filter(Boolean);
+        // Pin "我喜欢" (dirId === 201) to the very front
+        createdMapped.sort((a, b) => (a.dirId === 201 ? -1 : b.dirId === 201 ? 1 : 0));
+
+        let nextNick = String((auth && auth.nickname) || '').trim();
+        let nextAvatar = normalizeHttpsUrl((auth && auth.avatar) || '');
+        let nextVipLabel = String((auth && auth.vipLabel) || '').trim();
+
+        const vipNode = json && json.req_vip;
+        if (vipNode && Number(vipNode.code || 0) === 0 && vipNode.data) {
+          nextVipLabel = formatQqVipLabel(vipNode.data);
+        }
+
+        // Check nick/avatar on any created playlist item first
+        for (const item of createdRaw) {
+          if (item && item.nick && (!nextNick || /^QQ\s+\d+$|^微信\s*QQ/.test(nextNick))) {
+            nextNick = String(item.nick).trim();
+          }
+          if (item && item.avatar && !nextAvatar) {
+            nextAvatar = normalizeHttpsUrl(item.avatar);
           }
         }
-        for (const d of created) {
-          if (d && d.dissid) {
-            mapped.push({
-              id: String(d.dissid),
-              name: String(d.title || '自建歌单'),
-              coverUrl: String(d.picurl || '').replace(/^http:\/\//i, 'https://'),
-              trackCount: Number(String(d.subtitle || '').replace(/\D/g, '') || 0),
-              badge: '自建',
-            });
+
+        let favRaw =
+          json && json.req_fav && Number(json.req_fav.code || 0) === 0 && json.req_fav.data && Array.isArray(json.req_fav.data.v_list)
+            ? json.req_fav.data.v_list
+            : [];
+        let homeBase =
+          json && json.req_home && Number(json.req_home.code || 0) === 0 && json.req_home.data && json.req_home.data.Info
+            ? json.req_home.data.Info.BaseInfo
+            : null;
+
+        // If encryptUin was missing (e.g. legacy v1.2.0 or Cookie login), recover it from CgiGetDiss creator!
+        if (!knownEuin && (createdMapped.length > 0 || auth.qqmusicKey)) {
+          const probe = createdMapped[0] || { tid: 0, dirId: 201 };
+          const dissProbe = await musicuAndroidBatchPost({
+            diss: {
+              module: 'music.srfDissInfo.DissInfo',
+              method: 'CgiGetDiss',
+              param: {
+                disstid: probe.dirId === 201 && !probe.tid ? 0 : probe.tid,
+                dirid: probe.dirId,
+                tag: 1,
+                song_begin: 0,
+                song_num: 1,
+                userinfo: 1,
+                orderlist: 0,
+              },
+            },
+          }).catch(() => null);
+          const creator = dissProbe && dissProbe.diss && dissProbe.diss.data && dissProbe.diss.data.dirinfo && dissProbe.diss.data.dirinfo.creator;
+          if (creator) {
+            if (creator.encrypt_uin) knownEuin = String(creator.encrypt_uin).trim();
+            if (creator.nick) nextNick = String(creator.nick).trim();
+            if (creator.headurl) nextAvatar = normalizeHttpsUrl(creator.headurl);
+          }
+          if (knownEuin) {
+            const followUp = await musicuAndroidBatchPost({
+              req_home: {
+                module: 'music.UnifiedHomepage.UnifiedHomepageSrv',
+                method: 'GetHomepageHeader',
+                param: { uin: knownEuin, IsQueryTabDetail: 1 },
+              },
+              req_fav: {
+                module: 'music.musicasset.PlaylistFavRead',
+                method: 'CgiGetPlaylistFavInfo',
+                param: { uin: knownEuin, offset: 0, size: 50 },
+              },
+            }).catch(() => null);
+            if (followUp && followUp.req_home && Number(followUp.req_home.code || 0) === 0 && followUp.req_home.data && followUp.req_home.data.Info) {
+              homeBase = followUp.req_home.data.Info.BaseInfo;
+            }
+            if (followUp && followUp.req_fav && Number(followUp.req_fav.code || 0) === 0 && followUp.req_fav.data && Array.isArray(followUp.req_fav.data.v_list)) {
+              favRaw = followUp.req_fav.data.v_list;
+            }
           }
         }
-        userPlaylists = mapped;
-        if (auth.uin && creatorNick) {
-          auth = { ...auth, nickname: creatorNick };
+
+        if (homeBase) {
+          if (homeBase.Name) nextNick = String(homeBase.Name).trim();
+          const bestAv = normalizeHttpsUrl(homeBase.BigAvatar || homeBase.Avatar || '');
+          if (bestAv) nextAvatar = bestAv;
+          if (homeBase.EncryptedUin && !knownEuin) knownEuin = String(homeBase.EncryptedUin).trim();
+        }
+
+        const seenIds = new Set(createdMapped.map((p) => p.id));
+        const favMapped = favRaw.map(mapFavPlaylistItem).filter((p) => p && !seenIds.has(p.id));
+        const merged = [...createdMapped, ...favMapped];
+        userPlaylists = merged;
+
+        if (auth && auth.uin) {
+          const updatedCookie =
+            knownEuin && auth.rawCookie && !/(?:^|[;\s])euin=/i.test(auth.rawCookie)
+              ? `${auth.rawCookie}; euin=${knownEuin}`
+              : auth.rawCookie;
+          auth = {
+            ...auth,
+            encryptUin: knownEuin || auth.encryptUin || '',
+            nickname: nextNick || auth.nickname || `QQ ${targetUin}`,
+            avatar: nextAvatar || auth.avatar || '',
+            vipLabel: nextVipLabel,
+            rawCookie: updatedCookie,
+          };
           await ctx.storage.set(STORAGE_AUTH_KEY, auth);
         }
-        return mapped.length > 0;
-      } catch {
+
+        if (merged.length === 0) {
+          const isLikelyLegacyCorruptedWxId =
+            targetUin.length >= 16 && !knownEuin && (!createdNode || Number(createdNode.code || 0) !== 0 || createdRaw.length === 0);
+          if (isLikelyLegacyCorruptedWxId) {
+            profileSyncError =
+              '检测到旧版微信登录存在 64 位账号精度丢失，请点击下方「退出并重新扫码」一次即可立即恢复真实昵称、头像与全部个人歌单。';
+          } else if (createdNode && Number(createdNode.code || 0) !== 0) {
+            profileSyncError = `QQ 音乐歌单服务返回错误码 (${createdNode.code})，登录凭证可能已过期，建议重新扫码登录。`;
+          }
+        }
+
+        return merged.length > 0 || Boolean(homeBase && homeBase.Name);
+      } catch (e) {
+        profileSyncError = `同步 QQ 音乐资料与歌单失败：${(e && e.message) || '请检查网络连接后点击刷新'}`;
         return false;
       } finally {
         loadingUserPlaylists = false;
@@ -873,12 +1205,12 @@ module.exports = defineMelunePlugin({
 
       for (const tier of tiers) {
         try {
-          const json = await musicuPost({
+          const vkeyReq = {
             req_0: {
               module: 'vkey.GetVkeyServer',
               method: 'CgiGetVkey',
               param: {
-                guid: '7823415620',
+                guid: deviceProfile.guid || '7823415620',
                 songmid: [qqMid],
                 songtype: [0],
                 filename: [tier.filename],
@@ -887,7 +1219,11 @@ module.exports = defineMelunePlugin({
                 platform: '20',
               },
             },
-          });
+          };
+          const json =
+            auth && auth.qqmusicKey
+              ? await musicuAndroidBatchPost(vkeyReq)
+              : await musicuPost(vkeyReq);
           const data = json && json.req_0 && json.req_0.data;
           const info = data && Array.isArray(data.midurlinfo) ? data.midurlinfo[0] : null;
           const purl = String((info && info.purl) || '').trim();
@@ -1316,7 +1652,7 @@ module.exports = defineMelunePlugin({
                 {
                   type: 'track-list',
                   emptyText: selectedPlaylist.loading ? '正在拉取歌单曲目…' : '暂无可显示曲目',
-                  items: selectedPlaylist.tracks.slice(0, 150).map((t, idx) => ({
+                  items: selectedPlaylist.tracks.slice(0, 300).map((t, idx) => ({
                     id: t.qqMid,
                     rank: selectedPlaylist.isChart ? idx + 1 : undefined,
                     title: t.title,
@@ -1340,7 +1676,7 @@ module.exports = defineMelunePlugin({
                       tone: 'emerald',
                       avatarUrl: auth.avatar || undefined,
                       title: auth.nickname || `QQ ${auth.uin}`,
-                      badge: '已登录',
+                      badge: auth.vipLabel || '已登录',
                       subtitle: `已同步 ${userPlaylists.length} 个歌单 · 支持无损 vkey 播流`,
                       primaryAction: { label: '刷新', action: 'refreshUserPlaylists', loading: loadingUserPlaylists },
                       secondaryAction: { label: '账号', action: 'switchTab', payload: { value: 'connect' } },
@@ -1354,6 +1690,18 @@ module.exports = defineMelunePlugin({
                       subtitle: '扫码或手机验证码登录可解锁个人红心歌单与绿钻音质',
                       primaryAction: { label: '去登录', action: 'switchTab', payload: { value: 'connect' } },
                     },
+                ...(loggedIn && profileSyncError
+                  ? [
+                      { type: 'notice', text: profileSyncError, tone: 'warning' },
+                      {
+                        type: 'button-row',
+                        buttons: [
+                          { id: 'qqReloginFix', label: '退出并重新扫码', action: 'reloginQr', variant: 'primary' },
+                          { id: 'qqRetrySync', label: '重试同步', action: 'refreshUserPlaylists', variant: 'secondary' },
+                        ],
+                      },
+                    ]
+                  : []),
               ],
             });
 
@@ -1363,13 +1711,13 @@ module.exports = defineMelunePlugin({
                   {
                     type: 'compact-header',
                     title: `${auth.nickname || '我的'} QQ 歌单`,
-                    subtitle: `共 ${userPlaylists.length} 个歌单`,
+                    subtitle: `共 ${userPlaylists.length} 个歌单（红心 / 自建 / 收藏）`,
                     primaryAction: { label: '刷新', action: 'refreshUserPlaylists', loading: loadingUserPlaylists },
                   },
                   {
                     type: 'media-grid',
                     columns: 3,
-                    items: userPlaylists.slice(0, 12).map((pl) => ({
+                    items: userPlaylists.slice(0, 24).map((pl) => ({
                       id: pl.id,
                       title: pl.name,
                       subtitle: pl.trackCount ? `${pl.trackCount} 首` : 'QQ 歌单',
@@ -1377,7 +1725,7 @@ module.exports = defineMelunePlugin({
                       coverUrl: pl.coverUrl,
                       placeholderColor: '#10b981',
                       action: 'openPlaylist',
-                      payload: { id: pl.id, name: pl.name },
+                      payload: { id: pl.id, tid: pl.tid, dirId: pl.dirId, name: pl.name, coverUrl: pl.coverUrl },
                     })),
                   },
                 ],
@@ -1478,8 +1826,8 @@ module.exports = defineMelunePlugin({
                   tone: 'emerald',
                   avatarUrl: auth.avatar || undefined,
                   title: auth.nickname || `QQ ${auth.uin}`,
-                  subtitle: `UIN ${auth.uin} · 已绑定 QQ 音乐凭证，支持同步个人歌单与高音质 vkey 播流`,
-                  badge: '已登录',
+                  subtitle: `${auth.loginType === 1 ? '微信授权' : 'QQ 授权'} · ID ${auth.uin} · 已绑定 QQ 音乐安卓 CGI 凭证`,
+                  badge: auth.vipLabel || '已登录',
                   stats: [
                     { label: '已同步歌单', value: String(userPlaylists.length) },
                     { label: '首选音质', value: prefs.level === 'flac' ? 'FLAC' : prefs.level === '320' ? '320K' : '标准' },
@@ -1664,8 +2012,35 @@ module.exports = defineMelunePlugin({
           await openQqTopChart(Number(payload.topId), String(payload.name || ''));
           return;
         }
-        if (action === 'openPlaylist' && payload && payload.id) {
-          await openQqPlaylist(String(payload.id), String(payload.name || ''));
+        if (action === 'openPlaylist' && payload && (payload.id || payload.dirId)) {
+          await openQqPlaylist(String(payload.id || ''), String(payload.name || ''), {
+            tid: Number(payload.tid || 0),
+            dirId: Number(payload.dirId || 0),
+            coverUrl: String(payload.coverUrl || ''),
+          });
+          return;
+        }
+        if (action === 'reloginQr') {
+          stopQrPolling();
+          const prevChannel = auth && auth.loginType === 2 ? 'qq' : 'wx';
+          auth = {
+            uin: '',
+            qqmusicKey: '',
+            refreshKey: '',
+            encryptUin: '',
+            loginType: 0,
+            rawCookie: '',
+            nickname: '',
+            avatar: '',
+            vipLabel: '',
+          };
+          userPlaylists = [];
+          profileSyncError = '';
+          await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+          activeTab = 'connect';
+          ctx.ui.refreshPanel();
+          if (prevChannel === 'qq') await startQqQrLogin();
+          else await startWxQrLogin();
           return;
         }
         if (action === 'closePlaylist') {
@@ -1701,27 +2076,36 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'refreshUserPlaylists') {
           const ok = await loadUserQqPlaylists();
-          if (!ok) ctx.ui.toast('未拉取到个人歌单，请检查 Cookie 是否有效');
+          if (!ok) ctx.ui.toast(profileSyncError || '未拉取到个人歌单，请检查登录态或重新扫码');
           return;
         }
         if (action === 'loginWithCookie') {
           const raw = String((payload && payload.value) || '').trim();
-          const uinMatch = /(?:^|[;\s])(?:p_)?uin=o?(\d{5,})/i.exec(raw);
+          const uinMatch = /(?:^|[;\s])(?:qqmusic_|p_)?uin=o?(\d{5,})/i.exec(raw);
           const keyMatch = /(?:^|[;\s])(?:qqmusic_key|qm_keyst)=([^;\s]+)/i.exec(raw);
+          const euinMatch = /(?:^|[;\s])(?:euin|encryptUin)=([^;\s]+)/i.exec(raw);
+          const ltMatch = /(?:^|[;\s])tmeLoginType=(\d)/i.exec(raw);
           if (!uinMatch || !keyMatch) {
             ctx.ui.toast('未检测到有效的 uin 与 qqmusic_key/qm_keyst，请粘贴完整浏览器 Cookie');
             return;
           }
           cookieInput = '';
+          profileSyncError = '';
+          const parsedKey = keyMatch[1];
           auth = {
             uin: uinMatch[1],
-            qqmusicKey: keyMatch[1],
+            qqmusicKey: parsedKey,
+            refreshKey: '',
+            encryptUin: euinMatch ? euinMatch[1] : '',
+            loginType: inferLoginType(ltMatch ? Number(ltMatch[1]) : 0, parsedKey),
             rawCookie: raw,
             nickname: `QQ ${uinMatch[1]}`,
+            avatar: '',
+            vipLabel: '',
           };
           await ctx.storage.set(STORAGE_AUTH_KEY, auth);
           ctx.ui.haptic('success');
-          ctx.ui.toast('QQ 音乐 Cookie 已保存，正在同步个人歌单…');
+          ctx.ui.toast('QQ 音乐 Cookie 已保存，正在同步昵称与个人歌单…');
           activeTab = 'browse';
           await loadUserQqPlaylists(auth.uin);
           return;
@@ -1737,8 +2121,10 @@ module.exports = defineMelunePlugin({
             rawCookie: '',
             nickname: '',
             avatar: '',
+            vipLabel: '',
           };
           userPlaylists = [];
+          profileSyncError = '';
           smsStatusText = '';
           smsCodeInput = '';
           qrState = { channel: 'wx', imageUrl: '', status: 'idle', statusText: '' };
