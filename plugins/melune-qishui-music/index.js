@@ -1,11 +1,11 @@
-// melune-qishui-music v1.3.0 (melune-ext/v1)
+// melune-qishui-music v1.4.0 (melune-ext/v1)
 // On-device Qishui Music (汽水音乐 / Soda Music) bridge plugin:
-// - Official In-App WebView Login (`ctx.auth.openWebLogin`) on music.douyin.com/qishui:
-//   * Zero 2046 slider/SMS deadlock (user completes official verification natively inside modal WebView)
-//   * Auto-harvests HttpOnly sessionid / sid_tt / sid_guard cookies and closes automatically
-// - Keeps protocol QR Login (aligned with sodahub-org/libresoda) + zero-login share link parser + Cookie/API fallback
+// - Primary Zero-Login Share Link / Playlist Importer (always reliable, zero ByteDance 2046 risk)
+// - Official In-App WebView Login (`ctx.auth.openWebLogin`) on https://www.douyin.com/ (replaces static download promo page)
+//   with immediate /luna/pc/me verification & live diagnostics
+// - Smart Cookie Parser (raw Cookie header / JSON export / bare sessionid) + optional self-hosted qishui-api
+// - Experimental protocol QR folded cleanly with transparent 2046 notice
 // - Apple Music Editorial Poster-Wall & Playlist Cover Hero UI (Signature Teal Accent)
-// - Syncs logged-in personal Qishui playlists + MELUNE Search Provider & audio.resolver
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
@@ -98,6 +98,7 @@ module.exports = defineMelunePlugin({
     let cookieDraft = auth.cookie || prefs.cookie || '';
     let suggestCookieFallback = false;
     let webLoginBusy = false;
+    let lastAuthDiag = '';
     let qrState = { imageUrl: '', value: '', status: 'idle', statusText: '' };
     let qrPollGen = 0;
     let importing = { active: false, playlistName: '', done: 0, total: 0, matched: 0, statusText: '' };
@@ -108,6 +109,37 @@ module.exports = defineMelunePlugin({
 
     function activeCookie() {
       return String((auth && auth.cookie) || (prefs && prefs.cookie) || '').trim();
+    }
+
+    function normalizePastedCookie(raw) {
+      let text = String(raw || '').trim();
+      if (!text) return '';
+      // Support JSON cookie export arrays from browser extensions like EditThisCookie / Cookie-Editor
+      if (text.startsWith('[') && text.endsWith(']')) {
+        try {
+          const arr = JSON.parse(text);
+          if (Array.isArray(arr)) {
+            const pairs = arr
+              .filter((item) => item && typeof item.name === 'string' && typeof item.value === 'string')
+              .map((item) => `${item.name.trim()}=${item.value.trim()}`);
+            if (pairs.length) return pairs.join('; ');
+          }
+        } catch {
+          // fall through
+        }
+      }
+      // Strip leading "Cookie:" or DevTools header lines
+      text = text
+        .replace(/^cookie\s*:\s*/i, '')
+        .replace(/[\r\n]+/g, '; ')
+        .replace(/\s*;\s*/g, '; ')
+        .replace(/^;+|;+$/g, '')
+        .trim();
+      // If user pasted a bare sessionid hex/token without "=", auto-wrap as sessionid=...
+      if (text && !text.includes('=') && /^[a-z0-9_\-.]{16,}$/i.test(text)) {
+        return `sessionid=${text}`;
+      }
+      return text;
     }
 
     function collectSetCookies(res) {
@@ -307,8 +339,12 @@ module.exports = defineMelunePlugin({
 
     async function fetchQishuiProfileAndPlaylists() {
       const cookie = activeCookie();
-      if (!cookie) return false;
+      if (!cookie) {
+        lastAuthDiag = '未检测到汽水会话 Cookie';
+        return false;
+      }
       loadingUserPlaylists = true;
+      lastAuthDiag = '';
       ctx.ui.refreshPanel();
       try {
         const meRes = await ctx.http.request({
@@ -318,7 +354,13 @@ module.exports = defineMelunePlugin({
           connectTimeoutMs: 6000,
           readTimeoutMs: 10000,
         });
-        const meJson = meRes && meRes.body ? JSON.parse(meRes.body) : null;
+        const meStatus = Number((meRes && meRes.status) || 0);
+        let meJson = null;
+        try {
+          meJson = meRes && meRes.body ? JSON.parse(meRes.body) : null;
+        } catch {
+          meJson = null;
+        }
         const myInfo = meJson && (meJson.my_info || (meJson.data && meJson.data.my_info));
         if (myInfo && (myInfo.id || myInfo.nickname)) {
           const avObj = myInfo.medium_avatar_url || myInfo.avatar_url || myInfo.thumb_avatar_url || '';
@@ -336,6 +378,10 @@ module.exports = defineMelunePlugin({
             isVip: Boolean(myInfo.is_vip || /vip/i.test(String(myInfo.vip_stage || ''))),
           };
           await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+        } else {
+          const apiCode = meJson && (meJson.status_code ?? meJson.err_no ?? (meJson.data && meJson.data.error_code));
+          const apiMsg = String((meJson && (meJson.status_msg || meJson.message || (meJson.data && meJson.data.description))) || '').trim();
+          lastAuthDiag = `汽水接口校验未通过（HTTP ${meStatus || '超时'}${apiCode !== undefined ? ` / code=${apiCode}` : ''}${apiMsg ? `：${apiMsg}` : ''}）。抖音网页会话与汽水独立鉴权域可能未互通，建议优先使用上方「免登录分享链接直解」或从桌面端抓取含 api.qishui.com 作用域的 sessionid。`;
         }
 
         const plRes = await ctx.http.request({
@@ -345,7 +391,12 @@ module.exports = defineMelunePlugin({
           connectTimeoutMs: 6000,
           readTimeoutMs: 12000,
         });
-        const plJson = plRes && plRes.body ? JSON.parse(plRes.body) : null;
+        let plJson = null;
+        try {
+          plJson = plRes && plRes.body ? JSON.parse(plRes.body) : null;
+        } catch {
+          plJson = null;
+        }
         const rawList = (plJson && (plJson.playlists || (plJson.data && plJson.data.playlists))) || [];
         if (Array.isArray(rawList) && rawList.length) {
           userPlaylists = rawList
@@ -368,8 +419,11 @@ module.exports = defineMelunePlugin({
             })
             .filter(Boolean);
         }
-        return Boolean(auth.userId || userPlaylists.length);
-      } catch {
+        const ok = Boolean(auth.userId || userPlaylists.length);
+        if (ok) lastAuthDiag = '';
+        return ok;
+      } catch (err) {
+        lastAuthDiag = `连接汽水接口失败：${(err && err.message) || '网络异常'}，建议直接使用「免登录分享链接直解」`;
         return false;
       } finally {
         loadingUserPlaylists = false;
@@ -379,23 +433,25 @@ module.exports = defineMelunePlugin({
 
     async function startQishuiWebLogin() {
       if (!ctx.auth || typeof ctx.auth.openWebLogin !== 'function') {
-        ctx.ui.toast('请先更新弥音客户端至 v2.8.3-beta.6 以上，即可使用官方网页安全登录', 3600);
+        ctx.ui.toast('请先更新弥音客户端至最新版本，即可使用官方网页安全登录', 3600);
         return;
       }
       if (webLoginBusy) return;
       stopQrPolling();
       webLoginBusy = true;
-      qrState = { imageUrl: '', value: '', status: 'waiting', statusText: '正在打开汽水音乐官方网页登录窗口…' };
+      lastAuthDiag = '';
+      qrState = { imageUrl: '', value: '', status: 'waiting', statusText: '正在打开抖音 / 汽水官方登录页，请在弹窗内完成登录…' };
       ctx.ui.refreshPanel();
       try {
         const res = await ctx.auth.openWebLogin({
-          url: 'https://music.douyin.com/qishui',
-          title: '汽水音乐官方网页登录',
+          url: 'https://www.douyin.com/',
+          title: '抖音 / 汽水账号官方网页登录',
           cookieUrls: [
+            'https://www.douyin.com/',
+            'https://sso.douyin.com/',
             'https://music.douyin.com/',
             'https://www.qishui.com/',
             'https://api.qishui.com/',
-            'https://www.douyin.com/',
           ],
           requiredCookieGroups: [['sessionid'], ['sid_tt'], ['sessionid_ss']],
           userAgent: DESKTOP_CHROME_UA,
@@ -416,23 +472,38 @@ module.exports = defineMelunePlugin({
           ctx.ui.refreshPanel();
           return;
         }
-        const captured = String(res.cookie || '').trim();
+        const captured = normalizePastedCookie(res.cookie || '');
         if (!captured) {
           throw new Error('已关闭登录窗口但未采集到有效会话 Cookie');
         }
-        suggestCookieFallback = false;
         auth = { ...auth, cookie: captured };
         prefs = { ...prefs, cookie: captured };
         cookieDraft = captured;
         await ctx.storage.set(STORAGE_AUTH_KEY, auth);
         await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
-        qrState = { imageUrl: '', value: '', status: 'idle', statusText: '' };
-        activeTab = 'browse';
-        ctx.ui.haptic('success');
-        ctx.ui.toast('汽水音乐官方网页登录成功，正在同步个人歌单…');
+        qrState = { imageUrl: '', value: '', status: 'waiting', statusText: '已采集会话，正在向 api.qishui.com 核验账号与歌单…' };
+        ctx.ui.refreshPanel();
         const synced = await fetchQishuiProfileAndPlaylists();
-        if (synced && auth.nickname) {
-          ctx.ui.toast(`已同步汽水账号：${auth.nickname}${userPlaylists.length ? `（${userPlaylists.length} 个歌单）` : ''}`);
+        if (synced) {
+          suggestCookieFallback = false;
+          qrState = { imageUrl: '', value: '', status: 'idle', statusText: '' };
+          activeTab = 'browse';
+          ctx.ui.haptic('success');
+          ctx.ui.toast(`已同步汽水账号：${auth.nickname || '汽水用户'}${userPlaylists.length ? `（${userPlaylists.length} 个歌单）` : ''}`);
+        } else {
+          // Do NOT fake login success when ByteDance blocks cross-domain api.qishui.com auth!
+          auth = { cookie: '', userId: '', nickname: '', avatar: '', isVip: false };
+          prefs = { ...prefs, cookie: '' };
+          await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+          await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
+          suggestCookieFallback = true;
+          qrState = {
+            imageUrl: '',
+            value: '',
+            status: 'error',
+            statusText: lastAuthDiag || '抖音网页会话未能通过汽水独立接口鉴权，建议直接使用上方「免登录分享链接直解」导入歌单！',
+          };
+          ctx.ui.toast('抖音网页会话未通过汽水接口鉴权，推荐使用免登录分享链接导入', 3800);
         }
       } catch (e) {
         qrState = {
@@ -1486,6 +1557,30 @@ module.exports = defineMelunePlugin({
             ],
           });
         } else if (activeTab === 'connect') {
+          // #1 Primary Zero-Login Flow: Share Link Importer (100% reliable, zero ByteDance 2046风控)
+          sections.push({
+            blocks: [
+              {
+                type: 'hero-banner',
+                compact: true,
+                tone: 'teal',
+                title: '免登录直解汽水歌单 / 单曲',
+                subtitle: '在汽水音乐 App 点「分享 → 复制链接」粘贴即可解析全量曲目并 4 并发迁入弥音，完全绕开字节 2046 风控',
+                badge: '零风控 · 推荐',
+              },
+              {
+                type: 'text-input',
+                id: 'qsLinkInput',
+                label: '粘贴汽水音乐歌单或单曲分享口令 / 短链',
+                placeholder: '支持直接粘贴整段汽水分享口令、短链或歌单 ID…',
+                value: linkInput,
+                action: 'openLink',
+                submitLabel: parsingLink ? '解析中…' : '立即解析',
+                clearable: true,
+              },
+            ],
+          });
+
           if (loggedIn) {
             sections.push({
               blocks: [
@@ -1511,40 +1606,26 @@ module.exports = defineMelunePlugin({
             sections.push({
               blocks: [
                 {
-                  type: 'hero-banner',
-                  compact: true,
-                  tone: 'teal',
-                  title: '连接汽水音乐账号',
-                  subtitle: '推荐内置「官方网页安全登录」，原生支持抖音授权/短信/滑块校验并自动回传会话，彻底告别 2046',
-                  badge: '零 2046 · 推荐',
+                  type: 'compact-header',
+                  title: '抖音 / 汽水账号网页登录',
+                  subtitle: '打开抖音官方网页完成登录并自动回传并实时核验汽水个人歌单',
+                  badge: '需核验',
                 },
-                ...(qrState.imageUrl || qrState.value
-                  ? [
-                      {
-                        type: 'qr-card',
-                        id: 'qishuiQrLoginCard',
-                        value: qrState.value || '',
-                        imageUrl: qrState.imageUrl || undefined,
-                        title: '抖音 / 汽水音乐 App 扫码登录',
-                        statusText: qrState.statusText,
-                        subtitle: '扫码确认后将自动采集凭证；如触发 2046 滑块校验，请直接点击「官方网页安全登录」。',
-                        actionLabel: '刷新二维码',
-                        action: 'startQr',
-                      },
-                    ]
-                  : qrState.statusText
-                    ? [{ type: 'notice', text: qrState.statusText, tone: qrState.status === 'error' ? 'warning' : 'info' }]
-                    : []),
+                ...(qrState.statusText && !(qrState.imageUrl || qrState.value)
+                  ? [{ type: 'notice', text: qrState.statusText, tone: qrState.status === 'error' ? 'warning' : 'info' }]
+                  : []),
+                ...(lastAuthDiag && !qrState.statusText
+                  ? [{ type: 'notice', text: lastAuthDiag, tone: 'warning' }]
+                  : []),
                 {
                   type: 'button-row',
                   buttons: [
                     {
                       id: 'qsWebLogin',
-                      label: webLoginBusy ? '登录窗已打开…' : '网页安全登录',
+                      label: webLoginBusy ? '登录窗已打开…' : '打开抖音官方网页登录',
                       action: 'startWebLogin',
                       variant: 'primary',
                     },
-                    { id: 'qsStartQr', label: '扫码登录', action: 'startQr', variant: 'secondary' },
                   ],
                 },
               ],
@@ -1554,35 +1635,20 @@ module.exports = defineMelunePlugin({
           sections.push({
             blocks: [
               {
-                type: 'text-input',
-                id: 'qsLinkInput',
-                label: '免登录直解：粘贴汽水音乐歌单或单曲分享链接',
-                placeholder: '支持直接粘贴整段汽水音乐分享口令或 URL…',
-                value: linkInput,
-                action: 'openLink',
-                submitLabel: parsingLink ? '解析中…' : '立即解析',
-                clearable: true,
-              },
-            ],
-          });
-
-          sections.push({
-            blocks: [
-              {
                 type: 'collapsible',
                 id: 'qsCustomApiFold',
-                title: hasCustomApi ? '已连接自建 qishui-api · 或粘贴 Cookie 兜底' : '进阶：Cookie 兜底登录 / 自建 qishui-api 直连',
-                badge: hasCustomApi ? '已配置' : '可选',
-                defaultOpen: suggestCookieFallback,
+                title: hasCustomApi ? '已连接自建 qishui-api · Cookie / 实验性扫码' : '进阶：Cookie 智能粘贴 / 实验性协议扫码 / 自建 API',
+                badge: hasCustomApi ? '已配置' : '进阶',
+                defaultOpen: suggestCookieFallback || Boolean(qrState.imageUrl || qrState.value),
                 blocks: [
                   {
                     type: 'text-input',
                     id: 'qsCookieInput',
-                    label: '汽水音乐 Cookie / sessionid（可直接同步个人歌单）',
-                    placeholder: '粘贴含 sessionid / sid_tt 的汽水 Cookie',
+                    label: '汽水 Cookie 或裸 sessionid（自动识别 Cookie: 前缀 / JSON 导出）',
+                    placeholder: '粘贴含 sessionid / sid_tt 的汽水 Cookie，或直接粘贴 sessionid 值',
                     value: cookieDraft,
                     action: 'saveCookie',
-                    submitLabel: '保存并同步',
+                    submitLabel: '校验并同步',
                     clearable: true,
                   },
                   {
@@ -1595,6 +1661,28 @@ module.exports = defineMelunePlugin({
                     submitLabel: '保存地址',
                     clearable: true,
                   },
+                  ...(qrState.imageUrl || qrState.value
+                    ? [
+                        {
+                          type: 'qr-card',
+                          id: 'qishuiQrLoginCard',
+                          value: qrState.value || '',
+                          imageUrl: qrState.imageUrl || undefined,
+                          title: '实验性协议扫码（字节 2046 风控限制）',
+                          statusText: qrState.statusText,
+                          subtitle: '说明：字节通行证对非官方桌面端常触发 2046 二次滑块，如命中请使用上方免登录分享链接或 Cookie。',
+                          actionLabel: '刷新二维码',
+                          action: 'startQr',
+                        },
+                      ]
+                    : [
+                        {
+                          type: 'button-row',
+                          buttons: [
+                            { id: 'qsStartQr', label: '实验性协议扫码（易命中 2046）', action: 'startQr', variant: 'secondary' },
+                          ],
+                        },
+                      ]),
                 ],
               },
             ],
@@ -1750,18 +1838,37 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'saveCookie') {
-          const val = String((payload && payload.value) || '').trim();
+          const val = normalizePastedCookie((payload && payload.value) || '');
           cookieDraft = val;
-          prefs = { ...prefs, cookie: val };
-          auth = { ...auth, cookie: val };
-          await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
-          await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+          lastAuthDiag = '';
           if (val) {
-            ctx.ui.toast('已保存汽水 Cookie，正在同步个人歌单…');
-            activeTab = 'browse';
-            await fetchQishuiProfileAndPlaylists();
+            prefs = { ...prefs, cookie: val };
+            auth = { ...auth, cookie: val };
+            await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
+            await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+            ctx.ui.toast('正在校验汽水 Cookie 并拉取歌单…');
+            const ok = await fetchQishuiProfileAndPlaylists();
+            if (ok) {
+              suggestCookieFallback = false;
+              activeTab = 'browse';
+              ctx.ui.haptic('success');
+              ctx.ui.toast(`已同步汽水账号：${auth.nickname || '汽水用户'}${userPlaylists.length ? `（${userPlaylists.length} 个歌单）` : ''}`);
+            } else {
+              // Revert invalid cookie so badge doesn't falsely claim logged-in!
+              auth = { cookie: '', userId: '', nickname: '', avatar: '', isVip: false };
+              prefs = { ...prefs, cookie: '' };
+              await ctx.storage.set(STORAGE_AUTH_KEY, auth);
+              await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
+              suggestCookieFallback = true;
+              ctx.ui.toast(lastAuthDiag || 'Cookie 校验未通过，请确认包含有效的 sessionid', 3800);
+            }
+            ctx.ui.refreshPanel();
           } else {
+            auth = { cookie: '', userId: '', nickname: '', avatar: '', isVip: false };
+            prefs = { ...prefs, cookie: '' };
             userPlaylists = [];
+            await ctx.storage.set(STORAGE_PREFS_KEY, prefs);
+            await ctx.storage.set(STORAGE_AUTH_KEY, auth);
             ctx.ui.toast('已清空汽水 Cookie');
             ctx.ui.refreshPanel();
           }

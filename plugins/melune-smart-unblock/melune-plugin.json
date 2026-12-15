@@ -2,7 +2,7 @@
   "protocol": "melune-ext/v1",
   "id": "melune-smart-unblock",
   "name": "音源解灰",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "platforms": [
     "android",
     "desktop"
@@ -13,10 +13,10 @@
   "icon": "sparkles",
   "featured": true,
   "presentation": "sheet",
-  "tagline": "严格歌手与时长核验 · 酷狗异版/网易云/酷我/咪咕多源无损解灰",
-  "description": "v2.0 全新精准引擎：强制歌手词边界与时长硬核验，彻底过滤翻唱/Live/变速错歌；内置酷狗异版、网易云、酷我、咪咕、JOOX 与 B 站原版 6 通道并支持单曲锁定。",
+  "tagline": "直连多通道解灰 · 联动已装网易云/QQ 源 · 酷狗异版/酷我/咪咕/B站防试听校验",
+  "description": "v2.1 全面剔除已失效第三方中转，支持联动已安装的网易云/QQ 音源插件并内置酷狗异版、酷我、网易云、咪咕、B站原版直连 6 通道与可选自建 API；结合歌手词边界、时长与字节门槛校验自动拦截短试听与翻唱错歌。",
   "entry": "index.js",
-  "sha256": "43de9519ab76025f5314e426c92019a525db5f87bbc0b61c29c34996082b14a5",
+  "sha256": "b5e3c85db885ff6addb61c996d89dabf6add7050f422b7a8929b80cf8882cff8",
   "minAppVersion": "2.8.0",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-smart-unblock",
   "permissions": [
