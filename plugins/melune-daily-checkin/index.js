@@ -1,11 +1,14 @@
-// melune-daily-checkin v1.2.0 (melune-ext/v1)
+// melune-daily-checkin v1.2.1 (melune-ext/v1)
 // One-tap daily VIP claim, full 4-step concept tasks, full-month cloud calendar sync
-// (passes month=YYYY-MM + merges data.list & data.sign_list), and live status badge.
+// (passes month=YYYY-MM + merges data.list & data.sign_list), live status badge,
+// and per-account KuGou risk-control circuit breaker (12h background cooldown).
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
     const HISTORY_KEY = 'history.v1';
     const CONFIG_KEY = 'config.v1';
+    const RISK_BLOCK_KEY = 'riskBlock.v1';
+    const RISK_COOLDOWN_MS = 12 * 60 * 60_000;
 
     const VIP_ERROR_HINTS = {
       131001: '今日已领取，明天再来',
@@ -62,9 +65,54 @@ module.exports = defineMelunePlugin({
       return `${fallback}，请稍后重试`;
     }
 
-    function evalResp(resOrErr, fallback, successText = '已完成') {
+    function extractRiskControl(resOrErr, route = '') {
+      const body = extractBody(resOrErr) || {};
+      const headers = (resOrErr && (resOrErr.headers || (resOrErr.response && resOrErr.response.headers))) || {};
+      const data = body && typeof body.data === 'object' && body.data ? body.data : {};
+      const rawMsg = String(
+        (body && (body.error_msg ?? body.msg ?? body.errmsg)) ||
+          (resOrErr && typeof resOrErr.message === 'string' ? resOrErr.message : ''),
+      ).trim();
+      const ssaCode = String(
+        body.ssaCode ??
+          body.ssa_code ??
+          data.ssaCode ??
+          data.ssa_code ??
+          headers['ssa-code'] ??
+          headers['SSA-CODE'] ??
+          '',
+      ).trim();
+      const bodyEventId = String(data.event_id ?? body.event_id ?? '').trim();
+      const msgEventMatch = /bj_tx_event_[a-z0-9_]+/i.exec(rawMsg);
+      const eventId = bodyEventId || ssaCode || (msgEventMatch ? msgEventMatch[0] : '');
+      const code = Number(body && (body.error_code ?? body.errcode ?? body.code));
+      const isRisk =
+        Boolean(eventId) ||
+        code === 20028 ||
+        /安全验证|安全校验|触发风控|风控拦截|风险控制|验证事件/i.test(rawMsg);
+      if (!isRisk) return null;
+      return {
+        isRisk: true,
+        eventId,
+        errorCode: Number.isFinite(code) ? code : 0,
+        route,
+        message: rawMsg || '酷狗活动接口返回安全风控校验',
+      };
+    }
+
+    function evalResp(resOrErr, fallback, successText = '已完成', route = '') {
       if (!resOrErr || typeof resOrErr !== 'object') {
-        return { ok: false, already: false, status: 'failed', detail: `${fallback}（无响应）` };
+        return { ok: false, already: false, risk: null, status: 'failed', detail: `${fallback}（无响应）` };
+      }
+      const risk = extractRiskControl(resOrErr, route);
+      if (risk) {
+        return {
+          ok: false,
+          already: false,
+          risk,
+          status: 'failed',
+          detail: '触发酷狗风控，已暂停自动签到 12 小时',
+        };
       }
       const body = extractBody(resOrErr) || {};
       const codeRaw = body.error_code ?? body.errcode ?? body.code;
@@ -76,6 +124,7 @@ module.exports = defineMelunePlugin({
         return {
           ok: true,
           already: true,
+          risk: null,
           status: 'already',
           detail: msg || (codeNum !== null ? VIP_ERROR_HINTS[codeNum] : '') || '今日已完成',
         };
@@ -85,21 +134,32 @@ module.exports = defineMelunePlugin({
         return {
           ok: false,
           already: false,
+          risk: null,
           status: 'failed',
           detail: msg || hint || (codeNum !== null ? `${fallback}（错误码 ${codeNum}）` : fallback),
         };
       }
       if (statusVal === 1 || codeNum === 0 || Number(resOrErr.status) === 200) {
-        return { ok: true, already: false, status: 'success', detail: msg || successText };
+        return { ok: true, already: false, risk: null, status: 'success', detail: msg || successText };
       }
-      return { ok: false, already: false, status: 'failed', detail: msg || fallback };
+      return { ok: false, already: false, risk: null, status: 'failed', detail: msg || fallback };
     }
 
-    function evalCaught(err, fallback, alreadyFallback = '今日已完成') {
-      if (isAlreadySatisfied(err)) {
-        return { ok: true, already: true, status: 'already', detail: getErrorMsg(err, alreadyFallback) };
+    function evalCaught(err, fallback, alreadyFallback = '今日已完成', route = '') {
+      const risk = extractRiskControl(err, route);
+      if (risk) {
+        return {
+          ok: false,
+          already: false,
+          risk,
+          status: 'failed',
+          detail: '触发酷狗风控，已暂停自动签到 12 小时',
+        };
       }
-      return { ok: false, already: false, status: 'failed', detail: getErrorMsg(err, fallback) };
+      if (isAlreadySatisfied(err)) {
+        return { ok: true, already: true, risk: null, status: 'already', detail: getErrorMsg(err, alreadyFallback) };
+      }
+      return { ok: false, already: false, risk: null, status: 'failed', detail: getErrorMsg(err, fallback) };
     }
 
     let config = await ctx.storage.get(CONFIG_KEY, {
@@ -107,6 +167,8 @@ module.exports = defineMelunePlugin({
       enableConceptTasks: false,
     });
     let history = await ctx.storage.get(HISTORY_KEY, {});
+    let riskBlocks = await ctx.storage.get(RISK_BLOCK_KEY, {});
+    if (!riskBlocks || typeof riskBlocks !== 'object') riskBlocks = {};
     let running = false;
     let syncingCloud = false;
     let lastSteps = [];
@@ -118,6 +180,59 @@ module.exports = defineMelunePlugin({
 
     const logInfo = (msg) => typeof ctx.log === 'function' && ctx.log('info', msg);
     const logWarn = (msg) => typeof ctx.log === 'function' && ctx.log('warn', msg);
+
+    function getActiveRiskBlock(uid) {
+      const key = String(uid || '');
+      if (!key) return null;
+      const entry = riskBlocks[key];
+      if (!entry || typeof entry !== 'object') return null;
+      if (!entry.until || Date.now() >= Number(entry.until)) {
+        delete riskBlocks[key];
+        void ctx.storage.set(RISK_BLOCK_KEY, riskBlocks).catch(() => {});
+        return null;
+      }
+      return entry;
+    }
+
+    async function tripRiskBlock(uid, riskInfo) {
+      const key = String(uid || '');
+      if (!key) return null;
+      const entry = {
+        until: Date.now() + RISK_COOLDOWN_MS,
+        eventId: String((riskInfo && riskInfo.eventId) || '').trim(),
+        route: String((riskInfo && riskInfo.route) || '').trim(),
+        errorCode: Number((riskInfo && riskInfo.errorCode) || 0) || 0,
+        triggeredAt: Date.now(),
+      };
+      riskBlocks[key] = entry;
+      await ctx.storage.set(RISK_BLOCK_KEY, riskBlocks);
+      return entry;
+    }
+
+    async function clearRiskBlock(uid) {
+      const key = String(uid || '');
+      if (!key || !riskBlocks[key]) return;
+      delete riskBlocks[key];
+      await ctx.storage.set(RISK_BLOCK_KEY, riskBlocks);
+    }
+
+    function formatRiskRemaining(untilTs) {
+      const remMs = Math.max(60_000, Number(untilTs || 0) - Date.now());
+      const totalMins = Math.ceil(remMs / 60_000);
+      const hours = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
+      const d = new Date(untilTs);
+      const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      if (hours > 0 && mins > 0) return `约 ${hours} 小时 ${mins} 分钟（至 ${clock}）`;
+      if (hours > 0) return `约 ${hours} 小时（至 ${clock}）`;
+      return `约 ${mins} 分钟（至 ${clock}）`;
+    }
+
+    function buildRiskNoticeText(entry) {
+      if (!entry) return '';
+      const evPart = entry.eventId ? `（事件 ${entry.eventId}）` : '';
+      return `当前账号触发酷狗活动风控${evPart}，已自动暂停该账号后台签到 ${formatRiskRemaining(entry.until)}，切回其他正常账号不受影响。请先在酷狗概念版完成校验后再点「一键今日签到」重试。`;
+    }
 
     function ensureUserRecord(uid) {
       const key = String(uid);
@@ -246,6 +361,7 @@ module.exports = defineMelunePlugin({
     async function fetchCloudMonthDates(userid) {
       const month = formatMonth();
       const found = new Set();
+      let risk = null;
       try {
         // Pass explicit current month + latest_limit so KuGou never defaults to an older month!
         const res = await ctx.kugou.callRoute(
@@ -253,25 +369,34 @@ module.exports = defineMelunePlugin({
           { month, latest_limit: 100 },
           { userid },
         );
+        risk = extractRiskControl(res, '/youth/month/vip/record');
+        if (risk) return { dates: [], risk };
         for (const d of extractDatesFromRecordPayload(res)) found.add(d);
-      } catch {
+      } catch (e) {
+        risk = extractRiskControl(e, '/youth/month/vip/record');
+        if (risk) return { dates: [], risk };
         // fallback below
       }
       // Also query unfiltered latest records if current month returned fewer than 2 entries
       if (found.size < 2) {
         try {
           const res2 = await ctx.kugou.callRoute('/youth/month/vip/record', { latest_limit: 100 }, { userid });
+          risk = extractRiskControl(res2, '/youth/month/vip/record');
+          if (risk) return { dates: Array.from(found).sort(), risk };
           for (const d of extractDatesFromRecordPayload(res2)) found.add(d);
-        } catch {
+        } catch (e) {
+          risk = extractRiskControl(e, '/youth/month/vip/record');
+          if (risk) return { dates: Array.from(found).sort(), risk };
           // non-fatal
         }
       }
-      return Array.from(found).sort();
+      return { dates: Array.from(found).sort(), risk: null };
     }
 
     async function fetchVipExpiry(userid) {
       try {
         const unionRes = await ctx.kugou.callRoute('/user/batch/union/vipinfo', { userids: userid }, { userid });
+        if (extractRiskControl(unionRes, '/user/batch/union/vipinfo')) return '';
         const busiVip = unionRes && unionRes.body && unionRes.body.data && unionRes.body.data.busi_vip;
         if (busiVip && typeof busiVip === 'object') {
           const arr = busiVip[userid] || busiVip[Number(userid)];
@@ -282,11 +407,13 @@ module.exports = defineMelunePlugin({
             if (tvip && tvip.vip_end_time) return String(tvip.vip_end_time);
           }
         }
-      } catch {
+      } catch (e) {
+        if (extractRiskControl(e, '/user/batch/union/vipinfo')) return '';
         // fallback below
       }
       try {
         const vipRes = await ctx.kugou.callRoute('/user/vip/detail', {}, { userid });
+        if (extractRiskControl(vipRes, '/user/vip/detail')) return '';
         const list = vipRes && vipRes.body && vipRes.body.data && vipRes.body.data.busi_vip;
         if (Array.isArray(list)) {
           const tvip = list.find((v) => v && v.product_type === 'tvip' && v.vip_end_time);
@@ -302,13 +429,23 @@ module.exports = defineMelunePlugin({
 
     async function syncCloudState(userid, silent = true) {
       if (!userid || syncingCloud) return;
+      if (silent && getActiveRiskBlock(userid)) return;
       syncingCloud = true;
       lastSyncedMap[userid] = Date.now();
       try {
-        const [cloudDates, expiry] = await Promise.all([
+        const [cloudResult, expiry] = await Promise.all([
           fetchCloudMonthDates(userid),
           fetchVipExpiry(userid),
         ]);
+        if (cloudResult.risk) {
+          const entry = await tripRiskBlock(userid, cloudResult.risk);
+          lastNoticeTone = 'warning';
+          lastNotice = buildRiskNoticeText(entry);
+          logWarn(`账号 ${userid} 同步签到记录触发酷狗风控，已自动冷却 12 小时`);
+          if (!silent) ctx.ui.toast('当前账号触发酷狗活动风控，已暂停自动同步 12 小时');
+          return;
+        }
+        const cloudDates = cloudResult.dates;
         const curMonthPrefix = formatMonth();
         const inMonthCloud = cloudDates.filter((d) => d.startsWith(curMonthPrefix));
         cloudCountMap[userid] = inMonthCloud.length;
@@ -440,6 +577,12 @@ module.exports = defineMelunePlugin({
     }
 
     async function runForUser(userid, silent = false) {
+      if (!silent) {
+        await clearRiskBlock(userid);
+      } else if (getActiveRiskBlock(userid)) {
+        return false;
+      }
+
       const today = formatDate();
       const steps = [
         { label: '基础畅听 VIP', status: 'running', detail: '领取中…' },
@@ -452,38 +595,51 @@ module.exports = defineMelunePlugin({
       lastSteps = steps;
       ctx.ui.refreshPanel();
 
+      const abortRisk = async (riskInfo) => {
+        const entry = await tripRiskBlock(userid, riskInfo);
+        lastNoticeTone = 'warning';
+        lastNotice = buildRiskNoticeText(entry);
+        logWarn(`账号 ${userid} 在 ${riskInfo.route || '签到接口'} 触发酷狗风控 (${riskInfo.eventId || riskInfo.errorCode})，已自动冷却 12 小时`);
+        if (!silent) ctx.ui.toast('当前账号触发酷狗活动风控，已暂停自动签到 12 小时');
+        ctx.ui.refreshPanel();
+        return false;
+      };
+
       let s1;
       try {
         const r1 = await ctx.kugou.callRoute('/youth/day/vip', { receive_day: today }, { userid });
-        s1 = evalResp(r1, '基础畅听领取失败', '已领取 1 天畅听 VIP');
+        s1 = evalResp(r1, '基础畅听领取失败', '已领取 1 天畅听 VIP', '/youth/day/vip');
       } catch (e) {
-        s1 = evalCaught(e, '基础畅听领取失败', '今日已领取，明天再来');
+        s1 = evalCaught(e, '基础畅听领取失败', '今日已领取，明天再来', '/youth/day/vip');
       }
       steps[0] = { label: '基础畅听 VIP', status: s1.status, detail: s1.detail };
+      if (s1.risk) return abortRisk(s1.risk);
 
       steps[1] = { label: '特权升级同步', status: 'running', detail: '升级中…' };
       ctx.ui.refreshPanel();
       let s2;
       try {
         const r2 = await ctx.kugou.callRoute('/youth/day/vip/upgrade', {}, { userid });
-        s2 = evalResp(r2, '特权升级未成功', '特权已升级');
+        s2 = evalResp(r2, '特权升级未成功', '特权已升级', '/youth/day/vip/upgrade');
       } catch (e) {
-        s2 = evalCaught(e, '特权升级失败', '今日特权已升级');
+        s2 = evalCaught(e, '特权升级失败', '今日特权已升级', '/youth/day/vip/upgrade');
       }
       steps[1] = { label: '特权升级同步', status: s2.status, detail: s2.detail };
+      if (s2.risk) return abortRisk(s2.risk);
 
-      let s3 = { ok: false, already: false, status: 'skipped', detail: '已关闭' };
-      let s4 = { ok: false, already: false, status: 'skipped', detail: '已关闭' };
+      let s3 = { ok: false, already: false, risk: null, status: 'skipped', detail: '已关闭' };
+      let s4 = { ok: false, already: false, risk: null, status: 'skipped', detail: '已关闭' };
       if (config.enableConceptTasks) {
         steps[2] = { label: '概念版广告打卡', status: 'running', detail: '执行中…' };
         ctx.ui.refreshPanel();
         try {
           const r3 = await ctx.kugou.callRoute('/youth/vip', {}, { userid });
-          s3 = evalResp(r3, '广告打卡未成功', '广告打卡已完成');
+          s3 = evalResp(r3, '广告打卡未成功', '广告打卡已完成', '/youth/vip');
         } catch (e) {
-          s3 = evalCaught(e, '广告打卡失败', '今日广告打卡已完成');
+          s3 = evalCaught(e, '广告打卡失败', '今日广告打卡已完成', '/youth/vip');
         }
         steps[2] = { label: '概念版广告打卡', status: s3.status, detail: s3.detail };
+        if (s3.risk) return abortRisk(s3.risk);
 
         steps[3] = { label: '概念版听歌打卡', status: 'running', detail: '上报中…' };
         ctx.ui.refreshPanel();
@@ -565,6 +721,7 @@ module.exports = defineMelunePlugin({
       if (!config.autoRunOnLaunch) return;
       const acc = ctx.kugou.getActiveAccount();
       if (!acc) return;
+      if (getActiveRiskBlock(acc.userid)) return;
       const rec = ensureUserRecord(acc.userid);
       if (rec.claimed.includes(formatDate())) return;
       await handleClaimActive(true);
@@ -574,6 +731,9 @@ module.exports = defineMelunePlugin({
       getBadge() {
         const acc = ctx.kugou.getActiveAccount();
         if (!acc) return { text: '未登录', tone: 'muted' };
+        if (getActiveRiskBlock(acc.userid)) {
+          return { text: '风控冷却中', tone: 'warning' };
+        }
         const rec = ensureUserRecord(acc.userid);
         const claimedToday = rec.claimed.includes(formatDate());
         const streak = calcStreak(rec.claimed);
@@ -603,8 +763,9 @@ module.exports = defineMelunePlugin({
           };
         }
 
+        const riskBlock = getActiveRiskBlock(acc.userid);
         const lastSyncAt = lastSyncedMap[acc.userid] || 0;
-        if (!syncingCloud && Date.now() - lastSyncAt > 45_000) {
+        if (!syncingCloud && !riskBlock && Date.now() - lastSyncAt > 45_000) {
           void syncCloudState(acc.userid, true);
         }
 
@@ -663,7 +824,14 @@ module.exports = defineMelunePlugin({
           { type: 'button-row', buttons: actionButtons },
         ];
 
-        if (lastNotice) {
+        if (riskBlock) {
+          primaryBlocks.push({
+            type: 'notice',
+            tone: 'warning',
+            title: '该账号触发酷狗活动风控，已暂停自动签到',
+            text: buildRiskNoticeText(riskBlock),
+          });
+        } else if (lastNotice) {
           primaryBlocks.push({ type: 'notice', tone: lastNoticeTone, text: lastNotice });
         }
         if (lastSteps.length) {

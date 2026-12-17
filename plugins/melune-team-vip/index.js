@@ -1,10 +1,10 @@
-// melune-team-vip v1.2.0 (melune-ext/v1)
+// melune-team-vip v1.2.1 (melune-ext/v1)
 // MIT License — Adapted for melune-ext/v1 from oneday5799/EchoMusicPlugins/auto-team-vip (v1.2.5).
 // Zero-config automatic experience matching EchoMusic:
 //   - Built-in default community v2 pool (overridable in collapsible advanced settings)
 //   - Auto-team enabled out of the box when user installs this optional community plugin
 //   - Clean EchoMusic-style UI: Period + Time Window + Created Team (with reward) + Joined Team (with reward) + Auto Switch
-//   - Full (1)->(8) automatic state machine + heartbeat timer + clean teardown.
+//   - Full (1)->(8) automatic state machine + heartbeat timer + per-account risk-control circuit breaker (12h cooldown).
 
 let activeHeartbeatTimer = null;
 
@@ -14,6 +14,7 @@ module.exports = defineMelunePlugin({
     const TOKENS_KEY = 'poolTokens.v2';
     const DISABLED_KEY = 'poolAuthDisabled.v2';
     const LAST_PERIOD_KEY = 'lastPeriodId.v2';
+    const RISK_BLOCK_KEY = 'riskBlock.v1';
 
     const DEFAULT_COMMUNITY_POOL = 'https://echo-team-pool.oneday.vip';
     const COMPAT_PLUGIN_VERSION = '1.2.5';
@@ -25,6 +26,7 @@ module.exports = defineMelunePlugin({
     const FULLFLOW_INTERVAL_MS = 10 * 60_000;
     const JOINED_SNAPSHOT_INTERVAL_MS = 30 * 60_000;
     const INACTIVE_PROBE_INTERVAL_MS = 30 * 60_000;
+    const RISK_COOLDOWN_MS = 12 * 60 * 60_000;
     const POOL_BACKOFF_STEPS_MS = [5, 15, 30].map((m) => m * 60_000);
     const POOL_EMPTY_BACKOFF_MS = [20, 30, 60].map((m) => m * 60_000);
     const POOL_429_BACKOFF_MS = 60_000;
@@ -39,6 +41,8 @@ module.exports = defineMelunePlugin({
     });
     let poolTokens = await ctx.storage.get(TOKENS_KEY, {});
     let poolAuthDisabled = await ctx.storage.get(DISABLED_KEY, {});
+    let riskBlocks = await ctx.storage.get(RISK_BLOCK_KEY, {});
+    if (!riskBlocks || typeof riskBlocks !== 'object') riskBlocks = {};
 
     let running = false;
     let runChain = Promise.resolve();
@@ -46,6 +50,7 @@ module.exports = defineMelunePlugin({
     let lastFullAt = 0;
     let lastSnapshotAt = 0;
     let lastPanelFetchAt = 0;
+    let stateUserId = '';
 
     const poolBackoff = { step: 0, nextAttemptAt: 0 };
     const poolEmptyBackoff = { step: 0, nextAttemptAt: 0 };
@@ -170,7 +175,126 @@ module.exports = defineMelunePlugin({
       return { httpOk, bizOk, errorCode, errorMsg, body };
     }
 
+    function resetViewStateForUser(uid) {
+      const normUid = String(uid || '');
+      if (stateUserId === normUid) return;
+      stateUserId = normUid;
+      state.period = null;
+      state.periodState = 'unknown';
+      state.created = null;
+      state.joined = null;
+      state.joinedChecked = false;
+      state.statusMessage = '';
+      state.statusTone = 'info';
+      state.lastErrorDetail = '';
+      state.flowSteps = [];
+      state.lastSyncTime = '';
+      lastRunAt = 0;
+      lastFullAt = 0;
+      lastSnapshotAt = 0;
+      lastPanelFetchAt = 0;
+    }
+
+    function extractRiskControl(resOrErr, route = '') {
+      const body = extractBody(resOrErr) || {};
+      const headers = (resOrErr && (resOrErr.headers || (resOrErr.response && resOrErr.response.headers))) || {};
+      const data = body && typeof body.data === 'object' && body.data ? body.data : {};
+      const rawMsg = String(
+        pick(body, ['error_msg', 'msg', 'message'], '') ||
+          (resOrErr && typeof resOrErr.message === 'string' ? resOrErr.message : ''),
+      ).trim();
+      const ssaCode = String(
+        body.ssaCode ??
+          body.ssa_code ??
+          data.ssaCode ??
+          data.ssa_code ??
+          headers['ssa-code'] ??
+          headers['SSA-CODE'] ??
+          '',
+      ).trim();
+      const bodyEventId = String(data.event_id ?? body.event_id ?? '').trim();
+      const msgEventMatch = /bj_tx_event_[a-z0-9_]+/i.exec(rawMsg);
+      const eventId = bodyEventId || ssaCode || (msgEventMatch ? msgEventMatch[0] : '');
+      const errorCode = Number(pick(body, ['error_code', 'errcode', 'code'], 0));
+      const isRisk =
+        Boolean(eventId) ||
+        errorCode === 20028 ||
+        /安全验证|安全校验|触发风控|风控拦截|风险控制|验证事件/i.test(rawMsg);
+      if (!isRisk) return null;
+      return {
+        isRisk: true,
+        eventId,
+        errorCode: Number.isFinite(errorCode) ? errorCode : 0,
+        route,
+        message: rawMsg || '酷狗活动接口返回安全风控校验',
+      };
+    }
+
+    function getActiveRiskBlock(uid) {
+      const key = String(uid || '');
+      if (!key) return null;
+      const entry = riskBlocks[key];
+      if (!entry || typeof entry !== 'object') return null;
+      if (!entry.until || Date.now() >= Number(entry.until)) {
+        delete riskBlocks[key];
+        void ctx.storage.set(RISK_BLOCK_KEY, riskBlocks).catch(() => {});
+        return null;
+      }
+      return entry;
+    }
+
+    async function tripRiskBlock(uid, riskInfo) {
+      const key = String(uid || '');
+      if (!key) return null;
+      const entry = {
+        until: Date.now() + RISK_COOLDOWN_MS,
+        eventId: String((riskInfo && riskInfo.eventId) || '').trim(),
+        route: String((riskInfo && riskInfo.route) || '').trim(),
+        errorCode: Number((riskInfo && riskInfo.errorCode) || 0) || 0,
+        message: String((riskInfo && riskInfo.message) || '').trim(),
+        triggeredAt: Date.now(),
+      };
+      riskBlocks[key] = entry;
+      await ctx.storage.set(RISK_BLOCK_KEY, riskBlocks);
+      return entry;
+    }
+
+    async function clearRiskBlock(uid) {
+      const key = String(uid || '');
+      if (!key || !riskBlocks[key]) return;
+      delete riskBlocks[key];
+      await ctx.storage.set(RISK_BLOCK_KEY, riskBlocks);
+    }
+
+    function formatClockAt(ts) {
+      const d = new Date(ts);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function formatRiskRemaining(untilTs) {
+      const remMs = Math.max(60_000, Number(untilTs || 0) - Date.now());
+      const totalMins = Math.ceil(remMs / 60_000);
+      const hours = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
+      const clock = formatClockAt(untilTs);
+      if (hours > 0 && mins > 0) return `约 ${hours} 小时 ${mins} 分钟（至 ${clock}）`;
+      if (hours > 0) return `约 ${hours} 小时（至 ${clock}）`;
+      return `约 ${mins} 分钟（至 ${clock}）`;
+    }
+
+    function buildRiskNoticeText(entry) {
+      if (!entry) return '';
+      const remain = formatRiskRemaining(entry.until);
+      const evPart = entry.eventId ? `（事件 ${entry.eventId}）` : '';
+      return `当前账号触发酷狗活动风控${evPart}，已自动暂停该账号后台组队 ${remain}，避免重复打扰，切回其他正常账号不受影响。请先在酷狗概念版完成一次安全校验，再点击上方「解除冷却并重试」。`;
+    }
+
     function classifyJoinError(body) {
+      const risk = extractRiskControl({ body }, '/team/join');
+      if (risk) {
+        return { kind: 'risk_control', errorCode: risk.errorCode, errorMsg: risk.message, risk };
+      }
       const errorCode = Number(pick(body, ['error_code', 'errcode', 'code'], 0));
       const errorMsg = String(pick(body, ['error_msg', 'msg', 'message'], '')).trim();
       const msg = errorMsg.toLowerCase();
@@ -280,9 +404,18 @@ module.exports = defineMelunePlugin({
 
     async function callKugouSafe(route, params, userid) {
       try {
-        return await ctx.kugou.callRoute(route, params, { userid });
+        const res = await ctx.kugou.callRoute(route, params, { userid });
+        const risk = extractRiskControl(res, route);
+        return risk ? { ...res, risk } : res;
       } catch (e) {
-        return { status: Number(e && e.status) || 502, body: extractBody(e) };
+        const wrapped = {
+          status: Number(e && e.status) || 502,
+          body: extractBody(e),
+          headers: (e && (e.headers || (e.response && e.response.headers))) || undefined,
+          message: e && typeof e.message === 'string' ? e.message : '',
+        };
+        const risk = extractRiskControl(wrapped, route);
+        return risk ? { ...wrapped, risk } : wrapped;
       }
     }
 
@@ -348,16 +481,34 @@ module.exports = defineMelunePlugin({
       const snapshotOnly = Boolean(opts.snapshotOnly);
       const force = Boolean(opts.force);
       const silent = Boolean(opts.silent);
-      if (!force && Date.now() - lastRunAt < MIN_RUN_INTERVAL_MS) return;
+      const manual = Boolean(opts.manual);
 
       const acc = ctx.kugou.getActiveAccount();
       if (!acc) {
+        resetViewStateForUser('');
         state.statusTone = 'warning';
         state.statusMessage = '请先在「我的」登录酷狗账号';
         ctx.ui.refreshPanel();
         return;
       }
       const uid = String(acc.userid);
+      resetViewStateForUser(uid);
+
+      if (manual) {
+        await clearRiskBlock(uid);
+      } else {
+        const activeBlock = getActiveRiskBlock(uid);
+        if (activeBlock) {
+          state.statusTone = 'warning';
+          state.statusMessage = buildRiskNoticeText(activeBlock);
+          state.lastErrorDetail = `risk_blocked uid=${uid} route=${activeBlock.route} event=${activeBlock.eventId || '-'} until=${new Date(activeBlock.until).toISOString()}`;
+          ctx.ui.refreshPanel();
+          return;
+        }
+      }
+
+      if (!force && Date.now() - lastRunAt < MIN_RUN_INTERVAL_MS) return;
+
       lastRunAt = Date.now();
       if (!snapshotOnly) lastFullAt = lastRunAt;
 
@@ -373,9 +524,30 @@ module.exports = defineMelunePlugin({
       state.flowSteps = steps;
       ctx.ui.refreshPanel();
 
+      const abortIfRiskBlocked = async (res, stepIdx, stepLabel) => {
+        if (!res || !res.risk) return false;
+        const entry = await tripRiskBlock(uid, res.risk);
+        if (steps[stepIdx]) {
+          steps[stepIdx] = {
+            label: stepLabel,
+            status: 'failed',
+            detail: '触发酷狗风控，已立即熔断冷却 12 小时',
+          };
+        }
+        state.statusTone = 'warning';
+        state.statusMessage = buildRiskNoticeText(entry);
+        state.lastErrorDetail = `risk_control route=${res.risk.route} code=${res.risk.errorCode} event=${res.risk.eventId || '-'} msg=${res.risk.message}`;
+        logWarn(`账号 ${uid} 在 ${res.risk.route} 触发酷狗风控 (${res.risk.eventId || res.risk.errorCode})，已自动冷却 12 小时`);
+        if (!silent) {
+          ctx.ui.toast('当前账号触发酷狗活动风控，已暂停后台组队 12 小时');
+        }
+        return true;
+      };
+
       try {
         // ① GUARD
         const pRes = await callKugouSafe('/team/period/info', {}, uid);
+        if (await abortIfRiskBlocked(pRes, 0, '查询当期活动')) return;
         const pParsed = parseBizResponse(pRes);
         const period = pParsed.bizOk ? normalizePeriod(pParsed.body) : null;
         if (!period) {
@@ -419,6 +591,7 @@ module.exports = defineMelunePlugin({
         steps[1] = { label: '核验双维度队伍', status: 'running', detail: '同步中…' };
         ctx.ui.refreshPanel();
         const infoRes = await callKugouSafe('/team/my/info', { period_id: period.periodId }, uid);
+        if (await abortIfRiskBlocked(infoRes, 1, '核验双维度队伍')) return;
         const infoParsed = parseBizResponse(infoRes);
         if (!infoParsed.bizOk) {
           const msg = infoParsed.errorMsg || '获取队伍状态失败';
@@ -445,8 +618,10 @@ module.exports = defineMelunePlugin({
         if (!myInfo.created) {
           steps[1] = { label: '核验双维度队伍', status: 'running', detail: '自动创建我的队伍…' };
           ctx.ui.refreshPanel();
-          await callKugouSafe('/team/my', { period_id: period.periodId }, uid);
+          const createRes = await callKugouSafe('/team/my', { period_id: period.periodId }, uid);
+          if (await abortIfRiskBlocked(createRes, 1, '核验双维度队伍')) return;
           const reInfoRes = await callKugouSafe('/team/my/info', { period_id: period.periodId }, uid);
+          if (await abortIfRiskBlocked(reInfoRes, 1, '核验双维度队伍')) return;
           const reInfoParsed = parseBizResponse(reInfoRes);
           if (reInfoParsed.bizOk) {
             myInfo = normalizeTeamInfo(reInfoParsed.body);
@@ -542,6 +717,20 @@ module.exports = defineMelunePlugin({
 
           clearPoolEmpty();
           const joinRes = await callKugouSafe('/team/join', { team_code: targetCode }, uid);
+          if (joinRes.risk) {
+            if (leaseId) {
+              await poolPost('/v2/join/result', {
+                period_id: period.periodId,
+                uid,
+                token: poolTokens[uid] || '',
+                lease_id: leaseId,
+                result: 'failed',
+                error_kind: 'transient',
+              }).catch(() => {});
+            }
+            await abortIfRiskBlocked(joinRes, 3, '自动匹配入队');
+            return;
+          }
           const joinParsed = parseBizResponse(joinRes);
           if (joinParsed.bizOk) {
             if (leaseId) {
@@ -560,6 +749,20 @@ module.exports = defineMelunePlugin({
           }
 
           const errInfo = classifyJoinError(joinParsed.body);
+          if (errInfo.kind === 'risk_control') {
+            if (leaseId) {
+              await poolPost('/v2/join/result', {
+                period_id: period.periodId,
+                uid,
+                token: poolTokens[uid] || '',
+                lease_id: leaseId,
+                result: 'failed',
+                error_kind: 'transient',
+              }).catch(() => {});
+            }
+            await abortIfRiskBlocked({ risk: errInfo.risk }, 3, '自动匹配入队');
+            return;
+          }
           lastFailReason = errInfo.errorMsg || `入队失败（错误码 ${errInfo.errorCode || '-'}）`;
           if (leaseId) {
             await poolPost('/v2/join/result', {
@@ -583,6 +786,7 @@ module.exports = defineMelunePlugin({
 
         // ⑧ VERIFY
         const verifyRes = await callKugouSafe('/team/my/info', { period_id: period.periodId }, uid);
+        if (await abortIfRiskBlocked(verifyRes, 3, '自动匹配入队')) return;
         const verifyParsed = parseBizResponse(verifyRes);
         if (verifyParsed.bizOk) {
           myInfo = normalizeTeamInfo(verifyParsed.body);
@@ -635,10 +839,23 @@ module.exports = defineMelunePlugin({
         ctx.ui.toast('请先登录酷狗账号');
         return;
       }
+      const uid = String(acc.userid);
+      resetViewStateForUser(uid);
+      await clearRiskBlock(uid);
       running = true;
       ctx.ui.refreshPanel();
+      let riskTriggered = false;
       try {
-        const res = await callKugouSafe('/team/join', { team_code: code }, acc.userid);
+        const res = await callKugouSafe('/team/join', { team_code: code }, uid);
+        if (res.risk) {
+          riskTriggered = true;
+          const entry = await tripRiskBlock(uid, res.risk);
+          state.statusTone = 'warning';
+          state.statusMessage = buildRiskNoticeText(entry);
+          state.lastErrorDetail = `risk_control route=/team/join code=${res.risk.errorCode} event=${res.risk.eventId || '-'} msg=${res.risk.message}`;
+          ctx.ui.toast('当前账号触发酷狗活动风控，已暂停后台组队 12 小时');
+          return;
+        }
         const parsed = parseBizResponse(res);
         if (!parsed.bizOk) {
           ctx.ui.toast(parsed.errorMsg || `加入失败（错误码 ${parsed.errorCode || '-'}）`);
@@ -648,8 +865,11 @@ module.exports = defineMelunePlugin({
         ctx.ui.toast(`已加入队伍 ${code}`);
       } finally {
         running = false;
+        ctx.ui.refreshPanel();
       }
-      await enqueueFlow('after_manual_join', { force: true, silent: true });
+      if (!riskTriggered) {
+        await enqueueFlow('after_manual_join', { force: true, silent: true });
+      }
     }
 
     if (activeHeartbeatTimer) {
@@ -658,6 +878,11 @@ module.exports = defineMelunePlugin({
     }
     activeHeartbeatTimer = setInterval(() => {
       if (!config.autoEnabled || running) return;
+      const acc = ctx.kugou.getActiveAccount();
+      if (!acc) return;
+      const uid = String(acc.userid);
+      resetViewStateForUser(uid);
+      if (getActiveRiskBlock(uid)) return;
       const now = Date.now();
       if (state.periodState === 'inactive') {
         if (now - lastRunAt >= INACTIVE_PROBE_INTERVAL_MS) void enqueueFlow('heartbeat_inactive', { silent: true });
@@ -676,22 +901,37 @@ module.exports = defineMelunePlugin({
 
     ctx.onAppLaunch(async () => {
       if (!config.autoEnabled) return;
+      const acc = ctx.kugou.getActiveAccount();
+      if (acc && getActiveRiskBlock(String(acc.userid))) return;
       await sleep(1800);
       await enqueueFlow('app_launch', { force: true, silent: true });
     });
 
     ctx.onAuthLogin(async () => {
       if (!config.autoEnabled) return;
+      const acc = ctx.kugou.getActiveAccount();
+      if (acc) {
+        resetViewStateForUser(String(acc.userid));
+        if (getActiveRiskBlock(String(acc.userid))) {
+          ctx.ui.refreshPanel();
+          return;
+        }
+      }
       await sleep(1200);
       await enqueueFlow('auth_login', { force: true, silent: true });
     });
 
     ctx.registerPanel({
       getBadge() {
-        if (!ctx.kugou.getActiveAccount()) return { text: '未登录', tone: 'muted' };
+        const acc = ctx.kugou.getActiveAccount();
+        if (!acc) return { text: '未登录', tone: 'muted' };
+        const uid = String(acc.userid);
+        if (getActiveRiskBlock(uid)) {
+          return { text: '风控冷却中', tone: 'warning' };
+        }
         const total = (state.period && state.period.totalMembers) || TARGET_MEMBERS;
         const pName = state.period ? state.period.periodName : '';
-        if (state.joined) {
+        if (state.joined && stateUserId === uid) {
           const full = state.joined.memberCount >= total;
           return {
             text: `${pName ? `${pName} ` : ''}${state.joined.memberCount}/${total}`,
@@ -707,6 +947,7 @@ module.exports = defineMelunePlugin({
       render() {
         const acc = ctx.kugou.getActiveAccount();
         if (!acc) {
+          resetViewStateForUser('');
           return {
             sections: [
               {
@@ -723,7 +964,11 @@ module.exports = defineMelunePlugin({
           };
         }
 
-        if (!running && Date.now() - lastPanelFetchAt > 40_000) {
+        const uid = String(acc.userid);
+        resetViewStateForUser(uid);
+        const riskBlock = getActiveRiskBlock(uid);
+
+        if (!running && !riskBlock && Date.now() - lastPanelFetchAt > 40_000) {
           lastPanelFetchAt = Date.now();
           void enqueueFlow('panel_open', {
             force: true,
@@ -738,16 +983,22 @@ module.exports = defineMelunePlugin({
             ? `${state.period.startTime} ~ ${state.period.endTime}`
             : state.period && state.period.endTime
               ? `活动截止 ${state.period.endTime}`
-              : '正在同步本期活动时间…';
+              : riskBlock
+                ? `该账号后台组队冷却中（${formatRiskRemaining(riskBlock.until)}）`
+                : '正在同步本期活动时间…';
 
         const createdSummary = state.created
           ? `${state.created.memberCount}/${total} 人${state.created.vipDesc ? ` · ${state.created.vipDesc}` : ''}`
-          : '等待自动创建';
+          : riskBlock
+            ? '风控冷却中'
+            : '等待自动创建';
         const joinedSummary = state.joined
           ? `${state.joined.memberCount}/${total} 人${state.joined.vipDesc ? ` · ${state.joined.vipDesc}` : ''}`
-          : config.autoEnabled
-            ? '自动匹配中…'
-            : '尚未加入';
+          : riskBlock
+            ? '已暂停自动匹配'
+            : config.autoEnabled
+              ? '自动匹配中…'
+              : '尚未加入';
 
         const mainBlocks = [
           {
@@ -762,14 +1013,20 @@ module.exports = defineMelunePlugin({
                   : '--',
             unit: state.joined && state.joined.memberCount >= total ? '已满员' : state.joined ? '已入队' : '',
             sub: timeRange,
-            badge: config.autoEnabled ? (state.joined ? '自动保活' : '自动组队中') : '已暂停',
+            badge: riskBlock
+              ? '风控冷却中'
+              : config.autoEnabled
+                ? state.joined
+                  ? '自动保活'
+                  : '自动组队中'
+                : '已暂停',
           },
           {
             type: 'toggle',
             id: 'autoEnabled',
             label: '自动组队',
             sub: config.autoEnabled
-              ? '全自动建队、匹配队友与定时保活，无需任何手动操作'
+              ? '全自动建队、匹配队友与定时保活；遇风控自动按账号冷却 12 小时'
               : '已关闭；关闭时仅查询队伍状态，不连接组队码池',
             value: Boolean(config.autoEnabled),
             action: 'toggle_auto',
@@ -779,16 +1036,23 @@ module.exports = defineMelunePlugin({
             buttons: [
               {
                 id: 'refresh-now',
-                label: running ? '同步中…' : '立即刷新',
+                label: running ? '同步中…' : riskBlock ? '解除冷却并重试' : '立即刷新',
                 action: 'run_now',
-                variant: 'secondary',
+                variant: riskBlock ? 'primary' : 'secondary',
                 loading: running,
               },
             ],
           },
         ];
 
-        if (state.statusMessage) {
+        if (riskBlock) {
+          mainBlocks.push({
+            type: 'notice',
+            tone: 'warning',
+            title: '该账号触发酷狗活动风控，已自动暂停后台组队',
+            text: buildRiskNoticeText(riskBlock),
+          });
+        } else if (state.statusMessage) {
           mainBlocks.push({ type: 'notice', tone: state.statusTone, text: state.statusMessage });
         }
 
@@ -880,7 +1144,7 @@ module.exports = defineMelunePlugin({
           config = { ...config, autoEnabled: Boolean(payload && payload.value) };
           await ctx.storage.set(CONFIG_KEY, config);
           if (config.autoEnabled) {
-            await enqueueFlow('toggle_on', { force: true, silent: false });
+            await enqueueFlow('toggle_on', { force: true, silent: false, manual: true });
           } else {
             state.statusMessage = '';
             ctx.ui.refreshPanel();
@@ -888,7 +1152,7 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'run_now') {
-          await enqueueFlow('manual_refresh', { force: true, silent: false });
+          await enqueueFlow('manual_refresh', { force: true, silent: false, manual: true });
           return;
         }
         if (action === 'manual_join') {
