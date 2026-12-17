@@ -3,12 +3,8 @@
 // Compliance Notice: Contains ZERO built-in third-party audio sources, URLs, or scripts.
 // Users must explicitly acknowledge third-party script responsibility and import their own scripts.
 
-defineMelunePlugin({
-  id: 'melune-lx-source-adapter',
-  name: '自定义音源脚本适配器',
-  version: '1.0.0',
-
-  async activate(ctx) {
+module.exports = defineMelunePlugin({
+  async setup(ctx) {
     const STORAGE_KEY = 'lx_adapter.state.v1';
     const MAX_SCRIPTS = 8;
     const MAX_SCRIPT_CHARS = 350000;
