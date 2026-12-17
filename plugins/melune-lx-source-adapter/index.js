@@ -653,10 +653,11 @@ defineMelunePlugin({
         sections.push({
           blocks: [
             {
-              type: 'tabs',
-              active: activeTab,
+              type: 'segmented',
+              id: 'lxTab',
+              value: activeTab,
               action: 'switchTab',
-              items: [
+              options: [
                 { id: 'scripts', label: `已导入脚本 (${state.scripts.length})` },
                 { id: 'import', label: '导入脚本' },
                 { id: 'about', label: '协议与设置' },
