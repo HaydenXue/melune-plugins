@@ -15,6 +15,7 @@ const DESKTOP_CURATED_IDS = [
   'melune-netease-cloud',
   'melune-qq-music',
   'melune-qishui-music',
+  'melune-lx-source-adapter',
   'melune-song-download',
   'melune-smart-unblock',
   'melune-lyric-cleaner',

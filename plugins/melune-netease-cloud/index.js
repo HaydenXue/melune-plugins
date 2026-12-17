@@ -419,6 +419,8 @@ module.exports = defineMelunePlugin({
       const queueSongs = tracks.map((t, idx) => ({
         id: `ncm_${t.ncmId}`,
         hash: '',
+        sourcePluginId: 'melune-netease-cloud',
+        sourceTag: auth.musicU ? '网易云账号源' : '网易云音源',
         title: t.title,
         artist: t.artist,
         album: t.album,
@@ -591,7 +593,7 @@ module.exports = defineMelunePlugin({
       return String(s || '')
         .toLowerCase()
         .replace(/[（(【\[].*?[）)\]】]/g, '')
-        .replace(/[^\p{L}\p{N}]/gu, '')
+        .replace(/[^0-9a-zA-Z\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g, '')
         .trim();
     }
 
@@ -746,6 +748,8 @@ module.exports = defineMelunePlugin({
         url: url.replace(/^http:\/\//i, 'https://'),
         quality: q,
         sourceTag: auth.musicU ? '网易云账号源' : '网易云音源',
+        sourcePlatform: 'netease',
+        externalId: String(ncmId),
       };
     }
 

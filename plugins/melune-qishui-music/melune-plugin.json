@@ -17,7 +17,7 @@
   "tagline": "免登录分享链接直解（零风控）· 抖音官方网页登录核验 · 智能 Cookie 解析与 4 并发导入",
   "description": "v1.4 置顶零风控免登录汽水歌单/单曲分享链接解析与 4 并发导入弥音曲库；修复网页登录跳转静态下载页问题（改用抖音官方登录页并实时校验 api.qishui.com 会话与详尽诊断），内置智能 Cookie 解析器（支持 Cookie 前缀 / JSON / 裸 sessionid）与抖音热播精选歌单。",
   "entry": "index.js",
-  "sha256": "679dc363b755b52f87092fc972d038c78fdb98960e86e6a24627d1d571a52e32",
+  "sha256": "d6e72120b78f0510bda241359225112df1e14cc37bc68277a11c43633b9a14c9",
   "minAppVersion": "2.8.3-beta.1",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qishui-music",
   "permissions": [

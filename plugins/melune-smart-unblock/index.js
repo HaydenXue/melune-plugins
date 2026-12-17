@@ -67,7 +67,7 @@ module.exports = defineMelunePlugin({
         .replace(/<[^>]+>/g, '')
         .replace(/[（(【\[].*?[）)\]】]/g, '')
         .replace(/\b(feat\.?|ft\.?|live|ver\.?|version|remaster(?:ed)?|hi-?res|flac|无损|音质|原唱|官方)\b/gi, '')
-        .replace(/[^\p{L}\p{N}]/gu, '')
+        .replace(/[^0-9a-zA-Z\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g, '')
         .trim();
     }
 

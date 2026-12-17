@@ -31,7 +31,7 @@ function normalizeText(input) {
     .toLowerCase()
     .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
     .replace(/[（(\[【][^）)\]】]{0,40}[）)\]】]/g, ' ')
-    .replace(/[^\p{L}\p{N}\u4e00-\u9fff]+/gu, ' ')
+    .replace(/[^0-9a-zA-Z\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
