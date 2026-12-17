@@ -20,7 +20,7 @@
       "license": "MIT",
       "category": "utility",
       "icon": "wave-sine",
-      "featured": true,
+      "featured": false,
       "presentation": "sheet",
       "entrySurface": "none",
       "tagline": "常驻可控识曲悬浮球 · 单击即识 / 双击回应用 / 长按防误关",
@@ -44,6 +44,7 @@
       "version": "2.0.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -91,6 +92,11 @@
         "ui.panel",
         "lifecycle.launch"
       ],
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-daily-checkin/index.js"
     },
     {
@@ -100,6 +106,7 @@
       "version": "3.1.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -128,6 +135,7 @@
       "version": "2.5.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -161,6 +169,7 @@
       "version": "1.0.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -205,6 +214,11 @@
         "lyric.filter",
         "ui.panel"
       ],
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-lyric-cleaner/index.js"
     },
     {
@@ -214,13 +228,14 @@
       "version": "1.6.1",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
       "license": "MIT",
       "category": "audio",
       "icon": "netease",
-      "featured": true,
+      "featured": false,
       "presentation": "page",
       "entrySurface": "library",
       "tagline": "官方网页安全登录（防 -462 风控）· 免登录热榜/链接直读 · 黑胶无损与 4 并发导入",
@@ -249,10 +264,10 @@
       "license": "MIT",
       "category": "utility",
       "icon": "playlist-add",
-      "featured": true,
+      "featured": false,
       "presentation": "page",
-      "tagline": "三步极简迁入 · 千首核对预览与单首精确替换",
-      "description": "全新三步液态玻璃导入向导：按网易云 / QQ 音乐 / 纯文本清晰切换来源，千首分页拉取与 4 路并发匹配酷狗曲库，导入前支持筛选勾选、低匹配单首替换及超限分卷写入，完成后一键直达新歌单。",
+      "tagline": "纯文本 / 通用批量歌单导入工具 · 千首核对与单首替换",
+      "description": "通用纯文本与跨平台批量歌单迁入工具（网易云 / QQ / 汽水单平台也可直接使用对应独立音源插件内建导入）：支持文本粘贴或链接千首分页匹配，导入前可筛选勾选、低匹配单首替换及超限分卷写入。",
       "entry": "index.js",
       "sha256": "d6cab392cad0dd4accacb93efcbe9602c7c4b8025efe338080682a1caadd3e9e",
       "minAppVersion": "2.6.2",
@@ -267,6 +282,11 @@
         "kugou.playlist",
         "player.control"
       ],
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-playlist-import/index.js"
     },
     {
@@ -276,17 +296,18 @@
       "version": "1.4.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
       "license": "MIT",
       "category": "audio",
       "icon": "qishui",
-      "featured": true,
+      "featured": false,
       "presentation": "page",
       "entrySurface": "library",
-      "tagline": "免登录分享链接直解（零风控）· 抖音官方网页登录核验 · 智能 Cookie 解析与 4 并发导入",
-      "description": "v1.4 置顶零风控免登录汽水歌单/单曲分享链接解析与 4 并发导入弥音曲库；修复网页登录跳转静态下载页问题（改用抖音官方登录页并实时校验 api.qishui.com 会话与详尽诊断），内置智能 Cookie 解析器（支持 Cookie 前缀 / JSON / 裸 sessionid）与抖音热播精选歌单。",
+      "tagline": "免登录分享链接直解（零风控）· 抖音热榜 · 账号登录为实验性折叠功能",
+      "description": "开箱零风控免登录汽水歌单/单曲分享链接直解、4 并发导入弥音曲库与抖音热播精选歌单；折叠区提供抖音官方网页登录与智能 Cookie 解析（实验性，受平台风控影响时推荐直接使用分享链接直解）。",
       "entry": "index.js",
       "sha256": "d6e72120b78f0510bda241359225112df1e14cc37bc68277a11c43633b9a14c9",
       "minAppVersion": "2.8.3-beta.1",
@@ -309,13 +330,14 @@
       "version": "1.4.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
       "license": "MIT",
       "category": "audio",
       "icon": "qqmusic",
-      "featured": true,
+      "featured": false,
       "presentation": "page",
       "entrySurface": "library",
       "tagline": "微信 / QQ 扫码 + 官方网页安全登录 · 真实头像绿钻与红心/自建/收藏歌单 · 无损播流",
@@ -342,6 +364,7 @@
       "version": "2.1.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -372,6 +395,7 @@
       "version": "1.2.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -409,7 +433,7 @@
       "license": "MIT",
       "category": "account",
       "icon": "users-group",
-      "featured": true,
+      "featured": false,
       "tagline": "开箱全自动建队匹配 3 人车队，遇风控按号自动熔断冷却",
       "description": "安装即可自动参加酷狗概念版组队瓜分 VIP 活动，自动建队、匹配入队与定时保活；若新号触发酷狗风控将按账号自动熔断冷却 12 小时，绝不重复弹窗打扰。",
       "entry": "index.js",
@@ -423,6 +447,11 @@
         "storage",
         "ui.panel",
         "lifecycle.launch"
+      ],
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
       ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-team-vip/index.js"
     }

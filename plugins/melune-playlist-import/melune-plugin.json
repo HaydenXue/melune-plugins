@@ -7,10 +7,10 @@
   "license": "MIT",
   "category": "utility",
   "icon": "playlist-add",
-  "featured": true,
+  "featured": false,
   "presentation": "page",
-  "tagline": "三步极简迁入 · 千首核对预览与单首精确替换",
-  "description": "全新三步液态玻璃导入向导：按网易云 / QQ 音乐 / 纯文本清晰切换来源，千首分页拉取与 4 路并发匹配酷狗曲库，导入前支持筛选勾选、低匹配单首替换及超限分卷写入，完成后一键直达新歌单。",
+  "tagline": "纯文本 / 通用批量歌单导入工具 · 千首核对与单首替换",
+  "description": "通用纯文本与跨平台批量歌单迁入工具（网易云 / QQ / 汽水单平台也可直接使用对应独立音源插件内建导入）：支持文本粘贴或链接千首分页匹配，导入前可筛选勾选、低匹配单首替换及超限分卷写入。",
   "entry": "index.js",
   "sha256": "d6cab392cad0dd4accacb93efcbe9602c7c4b8025efe338080682a1caadd3e9e",
   "minAppVersion": "2.6.2",
@@ -24,5 +24,10 @@
   "hostPermissions": [
     "kugou.playlist",
     "player.control"
+  ],
+  "platforms": [
+    "android",
+    "ios",
+    "desktop"
   ]
 }

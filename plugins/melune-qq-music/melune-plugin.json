@@ -5,13 +5,14 @@
   "version": "1.4.0",
   "platforms": [
     "android",
+    "ios",
     "desktop"
   ],
   "author": "Hayden Xue (@HaydenXue)",
   "license": "MIT",
   "category": "audio",
   "icon": "qqmusic",
-  "featured": true,
+  "featured": false,
   "presentation": "page",
   "entrySurface": "library",
   "tagline": "微信 / QQ 扫码 + 官方网页安全登录 · 真实头像绿钻与红心/自建/收藏歌单 · 无损播流",

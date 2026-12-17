@@ -11,7 +11,7 @@
   "license": "MIT",
   "category": "utility",
   "icon": "wave-sine",
-  "featured": true,
+  "featured": false,
   "presentation": "sheet",
   "entrySurface": "none",
   "tagline": "常驻可控识曲悬浮球 · 单击即识 / 双击回应用 / 长按防误关",

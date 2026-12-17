@@ -5,6 +5,7 @@
   "version": "1.2.0",
   "platforms": [
     "android",
+    "ios",
     "desktop"
   ],
   "author": "Hayden Xue (@HaydenXue)",

@@ -18,5 +18,10 @@
     "storage",
     "lyric.filter",
     "ui.panel"
+  ],
+  "platforms": [
+    "android",
+    "ios",
+    "desktop"
   ]
 }

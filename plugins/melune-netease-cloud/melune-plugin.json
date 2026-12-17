@@ -5,13 +5,14 @@
   "version": "1.6.1",
   "platforms": [
     "android",
+    "ios",
     "desktop"
   ],
   "author": "Hayden Xue (@HaydenXue)",
   "license": "MIT",
   "category": "audio",
   "icon": "netease",
-  "featured": true,
+  "featured": false,
   "presentation": "page",
   "entrySurface": "library",
   "tagline": "官方网页安全登录（防 -462 风控）· 免登录热榜/链接直读 · 黑胶无损与 4 并发导入",

@@ -20,5 +20,10 @@
     "storage",
     "ui.panel",
     "lifecycle.launch"
+  ],
+  "platforms": [
+    "android",
+    "ios",
+    "desktop"
   ]
 }

@@ -14,6 +14,7 @@
       "version": "2.0.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -45,13 +46,14 @@
       "version": "1.6.1",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
       "license": "MIT",
       "category": "audio",
       "icon": "netease",
-      "featured": true,
+      "featured": false,
       "presentation": "page",
       "entrySurface": "library",
       "tagline": "官方网页安全登录（防 -462 风控）· 免登录热榜/链接直读 · 黑胶无损与 4 并发导入",
@@ -78,13 +80,14 @@
       "version": "1.4.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
       "license": "MIT",
       "category": "audio",
       "icon": "qqmusic",
-      "featured": true,
+      "featured": false,
       "presentation": "page",
       "entrySurface": "library",
       "tagline": "微信 / QQ 扫码 + 官方网页安全登录 · 真实头像绿钻与红心/自建/收藏歌单 · 无损播流",
@@ -111,17 +114,18 @@
       "version": "1.4.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
       "license": "MIT",
       "category": "audio",
       "icon": "qishui",
-      "featured": true,
+      "featured": false,
       "presentation": "page",
       "entrySurface": "library",
-      "tagline": "免登录分享链接直解（零风控）· 抖音官方网页登录核验 · 智能 Cookie 解析与 4 并发导入",
-      "description": "v1.4 置顶零风控免登录汽水歌单/单曲分享链接解析与 4 并发导入弥音曲库；修复网页登录跳转静态下载页问题（改用抖音官方登录页并实时校验 api.qishui.com 会话与详尽诊断），内置智能 Cookie 解析器（支持 Cookie 前缀 / JSON / 裸 sessionid）与抖音热播精选歌单。",
+      "tagline": "免登录分享链接直解（零风控）· 抖音热榜 · 账号登录为实验性折叠功能",
+      "description": "开箱零风控免登录汽水歌单/单曲分享链接直解、4 并发导入弥音曲库与抖音热播精选歌单；折叠区提供抖音官方网页登录与智能 Cookie 解析（实验性，受平台风控影响时推荐直接使用分享链接直解）。",
       "entry": "index.js",
       "sha256": "d6e72120b78f0510bda241359225112df1e14cc37bc68277a11c43633b9a14c9",
       "minAppVersion": "2.8.3-beta.1",
@@ -144,6 +148,7 @@
       "version": "1.0.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -174,6 +179,7 @@
       "version": "1.2.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -209,6 +215,7 @@
       "version": "2.1.0",
       "platforms": [
         "android",
+        "ios",
         "desktop"
       ],
       "author": "Hayden Xue (@HaydenXue)",
@@ -253,6 +260,11 @@
         "lyric.filter",
         "ui.panel"
       ],
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-lyric-cleaner/index.js"
     },
     {
@@ -278,6 +290,11 @@
         "ui.panel",
         "lifecycle.launch"
       ],
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-daily-checkin/index.js"
     },
     {
@@ -289,7 +306,7 @@
       "license": "MIT",
       "category": "account",
       "icon": "users-group",
-      "featured": true,
+      "featured": false,
       "tagline": "开箱全自动建队匹配 3 人车队，遇风控按号自动熔断冷却",
       "description": "安装即可自动参加酷狗概念版组队瓜分 VIP 活动，自动建队、匹配入队与定时保活；若新号触发酷狗风控将按账号自动熔断冷却 12 小时，绝不重复弹窗打扰。",
       "entry": "index.js",
@@ -303,6 +320,11 @@
         "storage",
         "ui.panel",
         "lifecycle.launch"
+      ],
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
       ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-team-vip/index.js"
     }
