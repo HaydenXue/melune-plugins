@@ -204,15 +204,12 @@ module.exports = defineMelunePlugin({
           (resOrErr && typeof resOrErr.message === 'string' ? resOrErr.message : ''),
       ).trim();
       const ssaCode = String(
-        body.ssaCode ??
-          body.ssa_code ??
-          data.ssaCode ??
-          data.ssa_code ??
-          headers['ssa-code'] ??
-          headers['SSA-CODE'] ??
+        pick(body, ['ssaCode', 'ssa_code'], '') ||
+          pick(data, ['ssaCode', 'ssa_code'], '') ||
+          pick(headers, ['ssa-code', 'SSA-CODE'], '') ||
           '',
       ).trim();
-      const bodyEventId = String(data.event_id ?? body.event_id ?? '').trim();
+      const bodyEventId = String(pick(data, ['event_id'], '') || pick(body, ['event_id'], '') || '').trim();
       const msgEventMatch = /bj_tx_event_[a-z0-9_]+/i.exec(rawMsg);
       const eventId = bodyEventId || ssaCode || (msgEventMatch ? msgEventMatch[0] : '');
       const errorCode = Number(pick(body, ['error_code', 'errcode', 'code'], 0));

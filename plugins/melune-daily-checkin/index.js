@@ -42,12 +42,19 @@ module.exports = defineMelunePlugin({
       return resOrErr;
     }
 
+    function pickDefined() {
+      for (let i = 0; i < arguments.length; i += 1) {
+        if (arguments[i] !== undefined && arguments[i] !== null) return arguments[i];
+      }
+      return undefined;
+    }
+
     function isAlreadySatisfied(resOrErr) {
       const body = extractBody(resOrErr);
-      const code = Number(body && (body.error_code ?? body.errcode ?? body.code));
+      const code = Number(body && pickDefined(body.error_code, body.errcode, body.code));
       if (Number.isFinite(code) && ALREADY_CODES.has(code)) return true;
       const msg = String(
-        (body && (body.error_msg ?? body.msg ?? body.errmsg)) ||
+        (body && pickDefined(body.error_msg, body.msg, body.errmsg)) ||
           (resOrErr && typeof resOrErr.message === 'string' ? resOrErr.message : ''),
       ).trim();
       return Boolean(msg && ALREADY_RE.test(msg));
@@ -55,9 +62,9 @@ module.exports = defineMelunePlugin({
 
     function getErrorMsg(err, fallback) {
       const body = extractBody(err);
-      const msg = body && (body.error_msg ?? body.msg ?? body.errmsg ?? (body.data && body.data.msg));
+      const msg = body && pickDefined(body.error_msg, body.msg, body.errmsg, body.data && body.data.msg);
       if (typeof msg === 'string' && msg.trim()) return msg.trim();
-      const code = Number(body && (body.error_code ?? body.errcode ?? body.code));
+      const code = Number(body && pickDefined(body.error_code, body.errcode, body.code));
       if (Number.isFinite(code) && code !== 0 && code !== 200) {
         return VIP_ERROR_HINTS[code] || `${fallback}（错误码 ${code}）`;
       }
@@ -70,22 +77,24 @@ module.exports = defineMelunePlugin({
       const headers = (resOrErr && (resOrErr.headers || (resOrErr.response && resOrErr.response.headers))) || {};
       const data = body && typeof body.data === 'object' && body.data ? body.data : {};
       const rawMsg = String(
-        (body && (body.error_msg ?? body.msg ?? body.errmsg)) ||
+        (body && pickDefined(body.error_msg, body.msg, body.errmsg)) ||
           (resOrErr && typeof resOrErr.message === 'string' ? resOrErr.message : ''),
       ).trim();
       const ssaCode = String(
-        body.ssaCode ??
-          body.ssa_code ??
-          data.ssaCode ??
-          data.ssa_code ??
-          headers['ssa-code'] ??
-          headers['SSA-CODE'] ??
+        pickDefined(
+          body.ssaCode,
+          body.ssa_code,
+          data.ssaCode,
+          data.ssa_code,
+          headers['ssa-code'],
+          headers['SSA-CODE'],
           '',
+        ),
       ).trim();
-      const bodyEventId = String(data.event_id ?? body.event_id ?? '').trim();
+      const bodyEventId = String(pickDefined(data.event_id, body.event_id, '')).trim();
       const msgEventMatch = /bj_tx_event_[a-z0-9_]+/i.exec(rawMsg);
       const eventId = bodyEventId || ssaCode || (msgEventMatch ? msgEventMatch[0] : '');
-      const code = Number(body && (body.error_code ?? body.errcode ?? body.code));
+      const code = Number(body && pickDefined(body.error_code, body.errcode, body.code));
       const isRisk =
         Boolean(eventId) ||
         code === 20028 ||
@@ -115,10 +124,10 @@ module.exports = defineMelunePlugin({
         };
       }
       const body = extractBody(resOrErr) || {};
-      const codeRaw = body.error_code ?? body.errcode ?? body.code;
+      const codeRaw = pickDefined(body.error_code, body.errcode, body.code);
       const codeNum = codeRaw !== undefined && codeRaw !== null && codeRaw !== '' ? Number(codeRaw) : null;
       const statusVal = body.status;
-      const msg = String(body.error_msg ?? body.msg ?? body.errmsg ?? '').trim();
+      const msg = String(pickDefined(body.error_msg, body.msg, body.errmsg, '')).trim();
 
       if (isAlreadySatisfied(resOrErr)) {
         return {
@@ -333,14 +342,15 @@ module.exports = defineMelunePlugin({
           if (!item || typeof item !== 'object') continue;
           // Respect explicit unreceived flags only when explicitly 0 and no vip_type
           if (item.receive_vip === 0 && !item.vip_type && item.status === 0) continue;
-          const raw =
-            item.day ??
-            item.receive_day ??
-            item.date ??
-            item.sign_day ??
-            item.receive_time ??
-            item.time ??
-            item.addtime;
+          const raw = pickDefined(
+            item.day,
+            item.receive_day,
+            item.date,
+            item.sign_day,
+            item.receive_time,
+            item.time,
+            item.addtime,
+          );
           if (typeof raw === 'string') {
             if (/^\d{4}-\d{2}-\d{2}/.test(raw)) dates.add(raw.slice(0, 10));
             else if (/^\d{8}$/.test(raw)) dates.add(`${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`);

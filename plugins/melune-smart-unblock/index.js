@@ -687,7 +687,13 @@ module.exports = defineMelunePlugin({
                 albumAudioId: cand.mixSongId,
               });
               const urls = extractUrls(res && res.body);
-              const rawLen = Number((res && res.body && (res.body.timeLength ?? (res.body.data && res.body.data.timeLength))) || 0);
+              const bodyLen =
+                res && res.body
+                  ? res.body.timeLength !== undefined && res.body.timeLength !== null
+                    ? res.body.timeLength
+                    : res.body.data && res.body.data.timeLength
+                  : 0;
+              const rawLen = Number(bodyLen || 0);
               const actualSec = rawLen > 1000 ? rawLen / 1000 : rawLen;
               const targetDur = expectedDurationSec || cand.duration || 0;
               const shortTrial = targetDur >= 90 && actualSec > 0 && actualSec <= 75 && targetDur - actualSec >= 30;

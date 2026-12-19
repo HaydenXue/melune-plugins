@@ -7,7 +7,7 @@ module.exports = defineMelunePlugin({
   async setup(ctx) {
     const STORAGE_KEY = 'lx_adapter.state.v1';
     const MAX_SCRIPTS = 8;
-    const MAX_SCRIPT_CHARS = 350000;
+    const MAX_SCRIPT_CHARS = 2000000;
 
     let state = {
       disclaimerAccepted: false,
@@ -449,17 +449,13 @@ module.exports = defineMelunePlugin({
         ctx.ui.toast('请先阅读并确认空壳适配器免责声明');
         return false;
       }
-      const code = String(rawCode || '').trim();
+      const code = String(rawCode || '').replace(/^\uFEFF/, '').trim();
       if (!code) {
-        ctx.ui.toast('请先粘贴自定义音源脚本源码');
+        ctx.ui.toast('请先粘贴或选择自定义音源脚本源码');
         return false;
       }
       if (code.length > MAX_SCRIPT_CHARS) {
-        ctx.ui.toast('脚本体积超过 350KB 安全上限，请精简后再导入');
-        return false;
-      }
-      if (!/\blx\s*\.\s*on\b|\bEVENT_NAMES\b/.test(code)) {
-        ctx.ui.toast('未检测到标准 globalThis.lx 音源协议入口（lx.on / EVENT_NAMES）');
+        ctx.ui.toast('脚本体积超过 2MB 安全上限，请精简后再导入');
         return false;
       }
       const meta = parseScriptHeader(code);
@@ -482,7 +478,7 @@ module.exports = defineMelunePlugin({
         return false;
       }
       if (!probe.status) {
-        ctx.ui.toast('脚本未注册 lx.on("request") 音源解析器，请检查脚本协议版本', 3400);
+        ctx.ui.toast('脚本未注册 lx.on("request") 音源解析器，请确认是有效的 LX v2 音源脚本', 3600);
         return false;
       }
       state.scripts = [record, ...state.scripts].slice(0, MAX_SCRIPTS);
@@ -514,9 +510,12 @@ module.exports = defineMelunePlugin({
         const res = await ctx.http.request({
           method: 'GET',
           url,
-          headers: { 'User-Agent': 'MELUNE-CustomSourceAdapter/1.0' },
-          connectTimeoutMs: 8000,
-          readTimeoutMs: 12000,
+          headers: {
+            'User-Agent': 'MELUNE-CustomSourceAdapter/1.1',
+            Accept: '*/*',
+          },
+          connectTimeoutMs: 12000,
+          readTimeoutMs: 25000,
         });
         const status = Number((res && res.status) || 0);
         const body = String((res && res.body) || '');
@@ -722,13 +721,27 @@ module.exports = defineMelunePlugin({
           }
         } else if (activeTab === 'import') {
           sections.push({
-            title: '方式一：从用户自定义链接导入 (.js)',
+            title: '方式一：从本地文件导入（支持 .js / .txt / .lx / 无后缀脚本，上限 2MB）',
+            blocks: [
+              {
+                type: 'file-picker',
+                id: 'lxLocalFileImport',
+                label: '选择本地自定义音源脚本文件',
+                sub: '支持 .js / .txt / 聆澜等任意文本后缀，零后缀限制',
+                buttonLabel: importing ? '导入中…' : '选择本地脚本文件',
+                accept: '.js,.txt,.lx,.cjs,.mjs,*/*',
+                action: 'importFile',
+              },
+            ],
+          });
+          sections.push({
+            title: '方式二：从用户自定义链接导入（不限 .js 后缀）',
             blocks: [
               {
                 type: 'text-input',
                 id: 'lxScriptUrlInput',
-                label: '自定义脚本 URL',
-                placeholder: 'https://example.com/your-custom-source.js',
+                label: '自定义脚本 URL（支持任意直链与非 .js 后缀）',
+                placeholder: 'https://example.com/your-custom-source',
                 value: urlInput,
                 action: 'importUrl',
                 submitLabel: importing ? '拉取中…' : '拉取并导入',
@@ -737,12 +750,12 @@ module.exports = defineMelunePlugin({
             ],
           });
           sections.push({
-            title: '方式二：直接粘贴自定义脚本源码',
+            title: '方式三：直接粘贴自定义脚本源码',
             blocks: [
               {
                 type: 'text-input',
                 id: 'lxScriptCodeInput',
-                label: '粘贴标准 globalThis.lx v2 协议 JS 脚本源码',
+                label: '粘贴标准 globalThis.lx v2 协议脚本源码',
                 placeholder: '// @name ...\n// @version ...\nconst { EVENT_NAMES, on, send, request } = globalThis.lx; ...',
                 value: codeInput,
                 action: 'importCode',
@@ -811,6 +824,16 @@ module.exports = defineMelunePlugin({
         if (action === 'importCode') {
           codeInput = String((payload && payload.value) || '');
           await importScriptCode(codeInput, '');
+          return;
+        }
+        if (action === 'importFile') {
+          const content = String((payload && payload.content) || '');
+          const fileName = String((payload && payload.fileName) || 'local-script');
+          if (!content.trim()) {
+            ctx.ui.toast('所选文件内容为空，请重新选择');
+            return;
+          }
+          await importScriptCode(content, `local://${fileName}`);
           return;
         }
         if (action === 'toggleScript' && payload && payload.id) {

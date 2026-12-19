@@ -1484,7 +1484,7 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'toggleIncludeItem') {
-          const idx = Number((payload && payload.index) ?? -1);
+          const idx = Number(payload && payload.index !== undefined && payload.index !== null ? payload.index : -1);
           if (previewItems[idx] && previewItems[idx].match) {
             previewItems[idx] = { ...previewItems[idx], included: !previewItems[idx].included };
             ctx.ui.refreshPanel();
@@ -1498,7 +1498,7 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'openSwapWorkbench') {
-          const idx = Number((payload && payload.index) ?? -1);
+          const idx = Number(payload && payload.index !== undefined && payload.index !== null ? payload.index : -1);
           if (previewItems[idx]) {
             swapTargetIdx = idx;
             const s = previewItems[idx].source;
@@ -1520,7 +1520,7 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'applySwapCandidate') {
-          const ci = Number((payload && payload.index) ?? -1);
+          const ci = Number(payload && payload.index !== undefined && payload.index !== null ? payload.index : -1);
           const cand = swapCandidates[ci];
           if (swapTargetIdx >= 0 && previewItems[swapTargetIdx] && cand && cand.hash) {
             previewItems[swapTargetIdx] = {
@@ -1551,7 +1551,7 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'openCreatedPlaylist') {
-          if (createdPlaylistId) ctx.ui.openPlaylist?.(createdPlaylistId);
+          if (createdPlaylistId && typeof ctx.ui.openPlaylist === 'function') ctx.ui.openPlaylist(createdPlaylistId);
           return;
         }
         if (action === 'copyUnmatched') {

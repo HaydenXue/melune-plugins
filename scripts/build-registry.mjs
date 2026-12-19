@@ -29,6 +29,38 @@ function sha256Utf8(content) {
   return crypto.createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex').toLowerCase();
 }
 
+/**
+ * Strips single/double/template strings & comments before checking ES2020/ES2018 syntax
+ * that crashes Android 6–10 WebViews (Chrome 61–79, e.g. BYD DiLink 3.0 / Xiaomi TV 4C).
+ */
+function checkLegacyWebViewSyntax(pluginId, code) {
+  const errors = [];
+  try {
+    // Validate JS syntax cleanly
+    // eslint-disable-next-line no-new-func
+    new Function(code);
+  } catch (err) {
+    errors.push(`SyntaxError: ${err && err.message ? err.message : String(err)}`);
+  }
+  const stripped = code
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1')
+    .replace(/'(?:\\.|[^'\\])*'/g, "''")
+    .replace(/"(?:\\.|[^"\\])*"/g, '""');
+  if (/\?\.(?!\d)/.test(stripped)) {
+    errors.push('Contains ES2020 optional chaining (?.) incompatible with Android 6-10 WebView (Chrome < 80)');
+  }
+  if (/\?\?/.test(stripped)) {
+    errors.push('Contains ES2020 nullish coalescing (??) incompatible with Android 6-10 WebView (Chrome < 80)');
+  }
+  if (/\\p\{[^}]+\}/i.test(code)) {
+    errors.push('Contains ES2018 Unicode property regex (\\p{...}) incompatible with Chrome < 64');
+  }
+  if (errors.length) {
+    throw new Error(`[LEGACY SYNTAX GUARD FAILED] ${pluginId}:\n  - ${errors.join('\n  - ')}`);
+  }
+}
+
 const dirs = fs
   .readdirSync(PLUGINS_DIR, { withFileTypes: true })
   .filter((d) => d.isDirectory())
@@ -51,6 +83,7 @@ for (const dir of dirs) {
   }
 
   const code = fs.readFileSync(entryPath, 'utf8');
+  checkLegacyWebViewSyntax(manifest.id || dir, code);
   const digest = sha256Utf8(code);
 
   if (manifest.sha256 !== digest) {

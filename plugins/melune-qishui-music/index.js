@@ -379,7 +379,13 @@ module.exports = defineMelunePlugin({
           };
           await ctx.storage.set(STORAGE_AUTH_KEY, auth);
         } else {
-          const apiCode = meJson && (meJson.status_code ?? meJson.err_no ?? (meJson.data && meJson.data.error_code));
+          const apiCode =
+            meJson &&
+            (meJson.status_code !== undefined && meJson.status_code !== null
+              ? meJson.status_code
+              : meJson.err_no !== undefined && meJson.err_no !== null
+                ? meJson.err_no
+                : meJson.data && meJson.data.error_code);
           const apiMsg = String((meJson && (meJson.status_msg || meJson.message || (meJson.data && meJson.data.description))) || '').trim();
           lastAuthDiag = `汽水接口校验未通过（HTTP ${meStatus || '超时'}${apiCode !== undefined ? ` / code=${apiCode}` : ''}${apiMsg ? `：${apiMsg}` : ''}）。抖音网页会话与汽水独立鉴权域可能未互通，建议优先使用上方「免登录分享链接直解」或从桌面端抓取含 api.qishui.com 作用域的 sessionid。`;
         }
@@ -778,7 +784,7 @@ module.exports = defineMelunePlugin({
 
     function normalizeQishuiTrack(raw) {
       if (!raw) return null;
-      const t = raw.track || raw.entity?.track || raw;
+      const t = raw.track || (raw.entity && raw.entity.track) || raw;
       const id = String(t.id || t.track_id || raw.id || '').trim();
       const title = String(t.name || t.title || raw.name || '').trim();
       if (!title) return null;
@@ -1119,7 +1125,7 @@ module.exports = defineMelunePlugin({
     }
 
     async function runSearch(keyword) {
-      const kw = String(keyword ?? searchQuery).trim();
+      const kw = String(keyword !== undefined && keyword !== null ? keyword : searchQuery).trim();
       searchQuery = kw;
       if (!kw) {
         searchResults = [];
@@ -1349,6 +1355,7 @@ module.exports = defineMelunePlugin({
               selectedPlaylist.coverUrl ||
               (selectedPlaylist.tracks[0] && selectedPlaylist.tracks[0].coverUrl) ||
               '';
+            const isSavedLocal = savedPlaylists.some((p) => String(p.id) === String(selectedPlaylist.id));
             sections.push({
               blocks: [
                 {
@@ -1373,6 +1380,22 @@ module.exports = defineMelunePlugin({
                     disabled: selectedPlaylist.loading || !selectedPlaylist.tracks.length,
                   },
                 },
+                ...(isSavedLocal
+                  ? [
+                      {
+                        type: 'button-row',
+                        buttons: [
+                          {
+                            id: 'qsDeleteSavedPlaylist',
+                            label: '删除此已导入汽水歌单',
+                            action: 'deleteSavedPlaylist',
+                            payload: { id: selectedPlaylist.id },
+                            variant: 'danger',
+                          },
+                        ],
+                      },
+                    ]
+                  : []),
                 {
                   type: 'track-list',
                   emptyText: selectedPlaylist.loading ? '正在拉取歌单曲目…' : '暂无可显示曲目',
@@ -1450,8 +1473,9 @@ module.exports = defineMelunePlugin({
                   {
                     type: 'compact-header',
                     title: '我导入的汽水歌单',
-                    subtitle: `已保存 ${savedPlaylists.length} 个汽水分享歌单`,
+                    subtitle: `已保存 ${savedPlaylists.length} 个汽水分享歌单（点进详情可单独删除）`,
                     primaryAction: { label: '解析新链接', action: 'switchTab', payload: { value: 'connect' } },
+                    secondaryAction: { label: '清空全部', action: 'clearSavedPlaylists' },
                   },
                   {
                     type: 'media-grid',
@@ -1794,6 +1818,30 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'closePlaylist') {
           selectedPlaylist = null;
+          ctx.ui.refreshPanel();
+          return;
+        }
+        if (action === 'deleteSavedPlaylist' && payload && payload.id) {
+          const targetId = String(payload.id);
+          const before = savedPlaylists.length;
+          savedPlaylists = savedPlaylists.filter((p) => String(p.id) !== targetId);
+          await ctx.storage.set(STORAGE_SAVED_KEY, savedPlaylists);
+          if (selectedPlaylist && String(selectedPlaylist.id) === targetId) {
+            selectedPlaylist = null;
+          }
+          if (savedPlaylists.length < before) {
+            ctx.ui.haptic('success');
+            ctx.ui.toast('已删除该汽水导入歌单');
+          }
+          ctx.ui.refreshPanel();
+          return;
+        }
+        if (action === 'clearSavedPlaylists') {
+          savedPlaylists = [];
+          await ctx.storage.set(STORAGE_SAVED_KEY, []);
+          selectedPlaylist = null;
+          ctx.ui.haptic('success');
+          ctx.ui.toast('已清空全部已保存的汽水歌单');
           ctx.ui.refreshPanel();
           return;
         }

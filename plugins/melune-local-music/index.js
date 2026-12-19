@@ -629,7 +629,7 @@ module.exports = defineMelunePlugin({
           : [];
         const res = await ctx.media.scanLocalAudio({
           minDurationSec,
-          limit: 2000,
+          limit: 10000,
           excludeRecordings: Boolean(prefs.excludeRecordings),
           includeFolders,
           excludeFolders,
@@ -643,7 +643,7 @@ module.exports = defineMelunePlugin({
         visibleLimit = TRACK_LIST_PAGE_SIZE;
         lastScannedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
         await ctx.storage.set(STORAGE_LAST_SCAN_KEY, {
-          tracks: tracks.slice(0, 2000),
+          tracks: tracks.slice(0, 10000),
           folders,
           scannedAt: lastScannedAt,
         });
@@ -1457,7 +1457,7 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'bindManualCandidate') {
-          await bindManualCandidate(Number((payload && payload.index) ?? -1));
+          await bindManualCandidate(Number(payload && payload.index !== undefined && payload.index !== null ? payload.index : -1));
           return;
         }
         if (action === 'clearSingleEnrich') {

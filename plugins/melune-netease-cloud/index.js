@@ -379,7 +379,7 @@ module.exports = defineMelunePlugin({
     }
 
     async function runSearch(keyword) {
-      const kw = String(keyword ?? searchQuery).trim();
+      const kw = String(keyword !== undefined && keyword !== null ? keyword : searchQuery).trim();
       searchQuery = kw;
       if (!kw) {
         searchResults = [];

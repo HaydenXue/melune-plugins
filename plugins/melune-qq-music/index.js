@@ -371,7 +371,7 @@ module.exports = defineMelunePlugin({
     }
 
     async function sendQqPhoneAuthCode(rawPhone) {
-      const cleanPhone = String(rawPhone ?? phoneInput).replace(/\D/g, '');
+      const cleanPhone = String(rawPhone !== undefined && rawPhone !== null ? rawPhone : phoneInput).replace(/\D/g, '');
       phoneInput = cleanPhone;
       if (!/^1\d{10}$/.test(cleanPhone)) {
         smsStatusText = '请输入正确的 11 位中国大陆手机号';
@@ -411,7 +411,7 @@ module.exports = defineMelunePlugin({
 
     async function loginWithQqPhoneCode(rawCode) {
       const cleanPhone = String(phoneInput || '').replace(/\D/g, '');
-      const cleanCode = String(rawCode ?? smsCodeInput).replace(/\D/g, '');
+      const cleanCode = String(rawCode !== undefined && rawCode !== null ? rawCode : smsCodeInput).replace(/\D/g, '');
       smsCodeInput = cleanCode;
       if (!/^1\d{10}$/.test(cleanPhone)) {
         ctx.ui.toast('请先在上方填写 11 位手机号并获取验证码');
@@ -972,17 +972,29 @@ module.exports = defineMelunePlugin({
         if (dissData && (Array.isArray(dissData.songlist) || dissData.dirinfo)) {
           const dirinfo = dissData.dirinfo || {};
           const rawSongs = Array.isArray(dissData.songlist) ? [...dissData.songlist] : [];
-          const totalSongNum = Number(dissData.total_song_num || rawSongs.length || 0);
-          if (totalSongNum > rawSongs.length && rawSongs.length >= 150) {
-            const page2Json = await musicuAndroidBatchPost({
+          const totalSongNum = Number(dissData.total_song_num || (dirinfo && dirinfo.songnum) || rawSongs.length || 0);
+          let fetchedCursor = rawSongs.length;
+          const MAX_PLAYLIST_TRACKS = 3000;
+          let guardPages = 0;
+          while (
+            totalSongNum > rawSongs.length &&
+            rawSongs.length < MAX_PLAYLIST_TRACKS &&
+            fetchedCursor > 0 &&
+            guardPages < 25
+          ) {
+            guardPages += 1;
+            const pageJson = await musicuAndroidBatchPost({
               diss: {
                 module: 'music.srfDissInfo.DissInfo',
                 method: 'CgiGetDiss',
                 param: { ...baseParam, song_begin: rawSongs.length, song_num: 150, userinfo: 0, tag: 0 },
               },
             }).catch(() => null);
-            const more = page2Json && page2Json.diss && page2Json.diss.data && page2Json.diss.data.songlist;
-            if (Array.isArray(more) && more.length) rawSongs.push(...more);
+            const more = pageJson && pageJson.diss && pageJson.diss.data && pageJson.diss.data.songlist;
+            if (!Array.isArray(more) || !more.length) break;
+            rawSongs.push(...more);
+            fetchedCursor = more.length;
+            if (more.length < 150) break;
           }
           const tracks = rawSongs.map(normalizeQqSong).filter(Boolean);
           const resolvedId = String(dirinfo.id || dirinfo.tid || disstid || (numDirId ? `dir_${numDirId}` : ''));
@@ -1079,14 +1091,15 @@ module.exports = defineMelunePlugin({
     function mapCreatedPlaylistItem(raw) {
       if (!raw || typeof raw !== 'object') return null;
       if (raw.invalid === true) return null;
-      const dirId = Number(raw.dirId ?? raw.dirid ?? 0);
-      const tid = Number(raw.tid ?? raw.id ?? raw.dissid ?? 0);
+      const dirId = Number(raw.dirId !== undefined && raw.dirId !== null ? raw.dirId : raw.dirid !== undefined && raw.dirid !== null ? raw.dirid : 0);
+      const tid = Number(raw.tid !== undefined && raw.tid !== null ? raw.tid : raw.id !== undefined && raw.id !== null ? raw.id : raw.dissid !== undefined && raw.dissid !== null ? raw.dissid : 0);
       const dirShow = raw.dirShow === undefined ? 1 : Number(raw.dirShow);
       if (dirShow === 0 && dirId !== 201) return null;
       if (!tid && dirId !== 201) return null;
       const name = String(raw.dirName || raw.title || raw.dissname || raw.name || (dirId === 201 ? '我喜欢' : '自建歌单')).trim();
       const coverUrl = normalizeHttpsUrl(raw.bigpicUrl || raw.picUrl || raw.picurl || raw.albumPicUrl || raw.logo || '');
-      const trackCount = Math.max(0, Number(raw.songNum ?? raw.songnum ?? raw.song_cnt ?? 0) || 0);
+      const rawCount = raw.songNum !== undefined && raw.songNum !== null ? raw.songNum : raw.songnum !== undefined && raw.songnum !== null ? raw.songnum : raw.song_cnt;
+      const trackCount = Math.max(0, Number(rawCount || 0) || 0);
       return {
         id: tid ? String(tid) : `dir_${dirId}`,
         tid,
@@ -1100,11 +1113,12 @@ module.exports = defineMelunePlugin({
 
     function mapFavPlaylistItem(raw) {
       if (!raw || typeof raw !== 'object') return null;
-      const tid = Number(raw.tid ?? raw.id ?? raw.dissid ?? 0);
+      const tid = Number(raw.tid !== undefined && raw.tid !== null ? raw.tid : raw.id !== undefined && raw.id !== null ? raw.id : raw.dissid !== undefined && raw.dissid !== null ? raw.dissid : 0);
       if (!tid) return null;
       const name = String(raw.title || raw.dirName || raw.dissname || raw.name || '收藏歌单').trim();
       const coverUrl = normalizeHttpsUrl(raw.picUrl || raw.picurl || raw.albumPicUrl || raw.logo || '');
-      const trackCount = Math.max(0, Number(raw.songNum ?? raw.songnum ?? raw.song_cnt ?? 0) || 0);
+      const rawFavCount = raw.songNum !== undefined && raw.songNum !== null ? raw.songNum : raw.songnum !== undefined && raw.songnum !== null ? raw.songnum : raw.song_cnt;
+      const trackCount = Math.max(0, Number(rawFavCount || 0) || 0);
       return {
         id: String(tid),
         tid,
@@ -1378,15 +1392,10 @@ module.exports = defineMelunePlugin({
         return;
       }
       const safeIdx = Math.max(0, Math.min(tracks.length - 1, Number(startIndex) || 0));
-      const target = tracks[safeIdx];
-      let firstUrl = '';
-      try {
-        const direct = await resolveQqTrackUrl(target.qqMid, target.mediaMid, prefs.level);
-        if (direct && direct.url) firstUrl = direct.url;
-      } catch {
-        // fallback to audio.resolver / KuGou bridge
-      }
-      const queueSongs = tracks.map((t, idx) => ({
+      // Do NOT bypass the user's configured audio source priority (e.g. LX custom source or Smart Unblock)
+      // by hardcoding a pre-resolved QQ vkey URL; pass rich track metadata so MELUNE's unified resolver chain
+      // honors source priority first and cleanly falls back to QQ direct / KuGou bridge.
+      const queueSongs = tracks.map((t) => ({
         id: `qqm_${t.qqMid}`,
         hash: '',
         title: t.title,
@@ -1394,14 +1403,15 @@ module.exports = defineMelunePlugin({
         album: t.album,
         coverUrl: t.coverUrl,
         duration: t.duration,
-        ...(idx === safeIdx && firstUrl ? { resolvedUrl: firstUrl } : {}),
+        sourcePlatform: 'qq',
+        externalId: t.qqMid,
       }));
       await ctx.player.playTracks(queueSongs, safeIdx);
       ctx.ui.haptic('light');
     }
 
     async function runSearch(keyword) {
-      const kw = String(keyword ?? searchQuery).trim();
+      const kw = String(keyword !== undefined && keyword !== null ? keyword : searchQuery).trim();
       searchQuery = kw;
       if (!kw) {
         searchResults = [];
