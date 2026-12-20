@@ -73,7 +73,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-folia",
       "name": "封面视界",
-      "version": "3.2.0",
+      "version": "3.3.0",
       "platforms": [
         "android",
         "ios",
@@ -85,10 +85,10 @@
       "icon": "layout-grid",
       "featured": true,
       "presentation": "sheet",
-      "tagline": "流光黑胶画廊：动态极光封面墙 + 半露旋转黑胶矩阵 + 3D 镜面倒影唱片流",
-      "description": "全新苹果旗舰「流光黑胶画廊」视觉舞台包：竖屏封面墙支持动态专辑极光与微透镜景深、真音频跳动音波；横屏封面矩阵配备高清封面、半露旋转黑胶唱片与液态玻璃浮岛；3D CoverFlow 呈现经典镜面地板倒影与聚焦光晕。",
+      "tagline": "纯画布 120Hz 零闪烁 3D 封面流 · 手机自适应双指缩放矩阵 · 全新黑胶时钟屏保",
+      "description": "v3.3.0 旗舰视觉重构：3D 封面墙彻底重写为单 Canvas GPU 120Hz 透视引擎与原生倒影（告别安卓 WebView 滑动闪屏）；封面矩阵全面适配手机横竖屏，支持双指捏合缩放、光学居中与点背景隐身；新增桌面/床头「黑胶时钟屏保」（支持三套视觉主题与 60 秒 OLED 防烧屏微移）。",
       "entry": "index.js",
-      "sha256": "94f31d56cb72ba260ca59f8a7e58bcdd575d97524753d58b36a53f387e3d8871",
+      "sha256": "e85e91a179ff80e60d6a31c26ee5b4a371717a4b5a3a64187376cda7186d4a71",
       "minAppVersion": "2.7.0-beta.3",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-folia",
       "permissions": [
@@ -97,6 +97,36 @@
         "landscape.stage"
       ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-folia/index.js"
+    },
+    {
+      "protocol": "melune-ext/v1",
+      "id": "melune-listen-together",
+      "name": "弥音一起听",
+      "version": "1.0.0",
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
+      "author": "Hayden Xue (@HaydenXue)",
+      "license": "MIT",
+      "category": "utility",
+      "icon": "headphones",
+      "featured": true,
+      "presentation": "sheet",
+      "entrySurface": "none",
+      "tagline": "众乐房实时同步一起听 · 与酷狗概念版/EchoMusic 房间互通 · 点歌聊天 · 邀请海报卡",
+      "description": "官方可选社交扩展：基于当前酷狗概念版账号加入或创建「众乐房」，支持与酷狗概念版及 EchoMusic 房间号直接互通、房主实时同步切歌与播控、听友点歌审核与实时聊天、退居后台悬浮同步胶囊，并支持一键生成高清「一起听邀请海报卡」。卸载或停用后宿主 100% 恢复纯净单机，不留任何冗余入口。",
+      "entry": "index.js",
+      "sha256": "e1d24b3b58b4d2cf58164377505dd52c80bc4b82516a226c9ba3385faa646bec",
+      "minAppVersion": "2.8.6-beta.6",
+      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-listen-together",
+      "permissions": [
+        "ui.panel",
+        "listen.together",
+        "kugou.auth"
+      ],
+      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-listen-together/index.js"
     },
     {
       "protocol": "melune-ext/v1",

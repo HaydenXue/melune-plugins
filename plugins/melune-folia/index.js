@@ -1,10 +1,11 @@
 /**
- * melune-folia (封面视界) — v3.2.0
+ * melune-folia (封面视界) — v3.3.0
  *
  * Official melune-ext/v1 full visual stage package:
  * 1) 竖版封面视界 (歌单 | 专辑 | 歌手 Apple Watch 球面蜂窝 | 在播队列)
- * 2) 横屏舞台包: 沉浸工作台 (studio) + 2×2 封面矩阵 (mosaic) + 零闪烁 3D 封面墙 (coverflow)
- * Disabling/uninstalling restores EchoMusic to a pure minimalist portrait core.
+ * 2) 横屏四大舞台: 沉浸工作台 (studio) + 手机自适应封面矩阵 (mosaic)
+ *    + 纯画布 120Hz 零闪烁 3D 封面流 (coverflow) + 全新黑胶时钟屏保 (clock)
+ * Disabling/uninstalling restores MELUNE to a pure minimalist portrait core.
  */
 
 const STORAGE_KEY = 'folia.prefs.v3';
@@ -19,12 +20,18 @@ const DEFAULT_PREFS = {
   enableStudio: true,
   enableMosaic: true,
   enableCoverFlow: true,
+  enableClock: true,
   tileGap: 2,
   showTileCaptions: false,
   rimGlow: true,
   autoRecenter: true,
+  showVinyl: true,
+  mosaicDensity: 'auto', // 'auto' | 'compact' | 'spacious'
   coverFlowScale: 'large', // 'large' | 'compact'
   coverFlowSpread: 'wide', // 'wide' | 'balanced'
+  coverFlowStyle: 'aurora', // 'aurora' | 'minimal'
+  clockStyle: 'vinyl-desk', // 'vinyl-desk' | 'standby' | 'minimal'
+  clockShowSeconds: false,
 };
 
 function sanitizePrefs(raw) {
@@ -38,6 +45,10 @@ function sanitizePrefs(raw) {
     src.portraitDefaultTab === 'playlists' || src.portraitDefaultTab === 'artists' || src.portraitDefaultTab === 'queue'
       ? src.portraitDefaultTab
       : 'albums';
+  const mosaicDensity =
+    src.mosaicDensity === 'compact' || src.mosaicDensity === 'spacious' ? src.mosaicDensity : 'auto';
+  const clockStyle =
+    src.clockStyle === 'standby' || src.clockStyle === 'minimal' ? src.clockStyle : 'vinyl-desk';
 
   return {
     activeUiTab,
@@ -47,13 +58,26 @@ function sanitizePrefs(raw) {
     enableStudio: src.enableStudio !== false,
     enableMosaic: src.enableMosaic !== false,
     enableCoverFlow: src.enableCoverFlow !== false,
+    enableClock: src.enableClock !== false,
     tileGap,
     showTileCaptions: Boolean(src.showTileCaptions),
     rimGlow: src.rimGlow !== false,
     autoRecenter: src.autoRecenter !== false,
+    showVinyl: src.showVinyl !== false,
+    mosaicDensity,
     coverFlowScale: src.coverFlowScale === 'compact' ? 'compact' : 'large',
     coverFlowSpread: src.coverFlowSpread === 'balanced' ? 'balanced' : 'wide',
+    coverFlowStyle: src.coverFlowStyle === 'minimal' ? 'minimal' : 'aurora',
+    clockStyle,
+    clockShowSeconds: Boolean(src.clockShowSeconds),
   };
+}
+
+function stageLabel(stage) {
+  if (stage === 'mosaic') return '封面矩阵';
+  if (stage === 'coverflow') return '3D 封面';
+  if (stage === 'clock') return '黑胶时钟';
+  return '沉浸台';
 }
 
 module.exports = defineMelunePlugin({
@@ -98,6 +122,8 @@ module.exports = defineMelunePlugin({
             showTileCaptions: prefs.showTileCaptions,
             rimGlow: prefs.rimGlow,
             autoRecenter: prefs.autoRecenter,
+            showVinyl: prefs.showVinyl,
+            mosaicDensity: prefs.mosaicDensity,
             portraitGap: prefs.portraitGap,
             portraitShowCaptions: prefs.portraitShowCaptions,
             portraitDefaultTab: prefs.portraitDefaultTab,
@@ -115,6 +141,21 @@ module.exports = defineMelunePlugin({
           options: {
             coverFlowScale: prefs.coverFlowScale,
             coverFlowSpread: prefs.coverFlowSpread,
+            coverFlowStyle: prefs.coverFlowStyle,
+          },
+        });
+      }
+      if (prefs.enableClock) {
+        ctx.registerLandscapeStage({
+          id: 'clock',
+          label: '黑胶时钟屏保',
+          shortLabel: '黑胶时钟',
+          engine: 'folia-vinyl-clock',
+          opaque: true,
+          supportsPortraitWall: false,
+          options: {
+            clockStyle: prefs.clockStyle,
+            clockShowSeconds: prefs.clockShowSeconds,
           },
         });
       }
@@ -128,7 +169,10 @@ module.exports = defineMelunePlugin({
     }
 
     registerCapabilities();
-    ctx.log('info', `封面视界 v3.2.0 已就绪 (tab=${prefs.activeUiTab}, studio=${prefs.enableStudio}, mosaic=${prefs.enableMosaic}, coverflow=${prefs.enableCoverFlow})`);
+    ctx.log(
+      'info',
+      `封面视界 v3.3.0 已就绪 (tab=${prefs.activeUiTab}, studio=${prefs.enableStudio}, mosaic=${prefs.enableMosaic}, coverflow=${prefs.enableCoverFlow}, clock=${prefs.enableClock})`,
+    );
 
     ctx.registerPanel({
       getBadge() {
@@ -139,17 +183,21 @@ module.exports = defineMelunePlugin({
         if (curStage === 'coverflow' && prefs.enableCoverFlow) {
           return { text: '3D 封面', tone: 'accent' };
         }
-        return { text: 'v3.2.0 流光黑胶', tone: 'success' };
+        if (curStage === 'clock' && prefs.enableClock) {
+          return { text: '黑胶时钟', tone: 'accent' };
+        }
+        return { text: 'v3.3.0 零闪烁', tone: 'success' };
       },
 
       render() {
         const activeStage = ctx.ui.getLandscapeStage ? ctx.ui.getLandscapeStage() : 'studio';
-        const stageName =
-          activeStage === 'mosaic'
-            ? '封面矩阵'
-            : activeStage === 'coverflow'
-              ? '3D 封面'
-              : '沉浸台';
+        const curStageName = stageLabel(activeStage);
+        const enabledStageCount = [
+          prefs.enableStudio,
+          prefs.enableMosaic,
+          prefs.enableCoverFlow,
+          prefs.enableClock,
+        ].filter(Boolean).length;
 
         const effectiveTab = isDesktop ? 'landscape' : prefs.activeUiTab;
         const sections = isDesktop
@@ -199,6 +247,12 @@ module.exports = defineMelunePlugin({
                     label: '立即进入竖版封面视界',
                     action: 'openPortraitCoverWall',
                   },
+                  secondaryAction: prefs.enableClock
+                    ? {
+                        label: '进入黑胶时钟屏保',
+                        action: 'previewLandscapeClock',
+                      }
+                    : undefined,
                 },
               ],
             },
@@ -241,26 +295,23 @@ module.exports = defineMelunePlugin({
               blocks: [
                 {
                   type: 'hero-banner',
-                  title: '横屏三大视觉舞台包',
-                  subtitle: '主包已解耦为纯竖屏模式；所有横屏舞台统一由本插件按需挂载，停用即隐身还原',
-                  badge: `默认：${stageName}`,
+                  title: '横屏四大旗舰视觉舞台',
+                  subtitle: '纯画布 120Hz 零闪烁 3D 封面流 + 手机双指缩放封面矩阵 + 全新黑胶时钟屏保，停用即卸载还原',
+                  badge: `默认：${curStageName}`,
                   tone: 'emerald',
                   stats: [
-                    { label: '默认横屏舞台', value: stageName },
-                    {
-                      label: '已启用舞台',
-                      value: `${[prefs.enableStudio, prefs.enableMosaic, prefs.enableCoverFlow].filter(Boolean).length} / 3`,
-                    },
+                    { label: '默认横屏舞台', value: curStageName },
+                    { label: '已启用舞台', value: `${enabledStageCount} / 4` },
                   ],
                   primaryAction: {
-                    label: prefs.enableMosaic ? '立即体验 2×2 封面矩阵' : '立即进入横屏舞台',
-                    action: prefs.enableMosaic ? 'previewLandscapeMosaic' : 'previewLandscapeCoverFlow',
-                    disabled: !prefs.enableStudio && !prefs.enableMosaic && !prefs.enableCoverFlow,
+                    label: prefs.enableCoverFlow ? '立即体验零闪烁 3D 封面墙' : '立即体验封面矩阵',
+                    action: prefs.enableCoverFlow ? 'previewLandscapeCoverFlow' : 'previewLandscapeMosaic',
+                    disabled: enabledStageCount === 0,
                   },
                   secondaryAction: {
-                    label: '立即体验 3D 封面墙',
-                    action: 'previewLandscapeCoverFlow',
-                    disabled: !prefs.enableCoverFlow,
+                    label: prefs.enableClock ? '打开黑胶时钟屏保' : '立即体验封面矩阵',
+                    action: prefs.enableClock ? 'previewLandscapeClock' : 'previewLandscapeMosaic',
+                    disabled: enabledStageCount === 0,
                   },
                 },
               ],
@@ -281,7 +332,7 @@ module.exports = defineMelunePlugin({
                   type: 'toggle',
                   id: 'folia-enable-mosaic',
                   label: '启用横屏「2×2 封面矩阵」',
-                  sub: '居中 2×2 高光主卡 + 四周精选队列封绘墙',
+                  sub: '手机自适应密度 + 双指捏合缩放 + 点击背景隐身浮岛',
                   value: prefs.enableMosaic,
                   action: 'toggleStageModule',
                   payload: { key: 'enableMosaic' },
@@ -289,11 +340,20 @@ module.exports = defineMelunePlugin({
                 {
                   type: 'toggle',
                   id: 'folia-enable-coverflow',
-                  label: '启用横屏「零闪烁 3D 封面墙」',
-                  sub: '原生 GPU 3D 卡片栈，丝滑无闪烁无撕裂',
+                  label: '启用横屏「纯画布 3D 封面墙」',
+                  sub: '单 Canvas 120Hz 透视与原生镜面倒影，彻底告别滑动闪屏',
                   value: prefs.enableCoverFlow,
                   action: 'toggleStageModule',
                   payload: { key: 'enableCoverFlow' },
+                },
+                {
+                  type: 'toggle',
+                  id: 'folia-enable-clock',
+                  label: '启用「黑胶时钟屏保」（StandBy）',
+                  sub: '充电摆台大时钟 + 旋转黑胶 + 实时歌词，内置 60 秒 OLED 防烧屏微移',
+                  value: prefs.enableClock,
+                  action: 'toggleStageModule',
+                  payload: { key: 'enableClock' },
                 },
                 {
                   type: 'filter-chips',
@@ -302,6 +362,26 @@ module.exports = defineMelunePlugin({
                     { id: 'def-studio', label: '沉浸台', active: activeStage === 'studio', action: 'setDefaultStage', payload: { stage: 'studio' } },
                     { id: 'def-mosaic', label: '封面矩阵', active: activeStage === 'mosaic', action: 'setDefaultStage', payload: { stage: 'mosaic' } },
                     { id: 'def-coverflow', label: '3D 封面', active: activeStage === 'coverflow', action: 'setDefaultStage', payload: { stage: 'coverflow' } },
+                    { id: 'def-clock', label: '黑胶时钟', active: activeStage === 'clock', action: 'setDefaultStage', payload: { stage: 'clock' } },
+                  ],
+                },
+                {
+                  type: 'button-row',
+                  buttons: [
+                    {
+                      id: 'quick-mosaic',
+                      label: '预览封面矩阵',
+                      action: 'previewLandscapeMosaic',
+                      variant: 'secondary',
+                      disabled: !prefs.enableMosaic,
+                    },
+                    {
+                      id: 'quick-clock',
+                      label: '进入黑胶时钟',
+                      action: 'previewLandscapeClock',
+                      variant: 'primary',
+                      disabled: !prefs.enableClock,
+                    },
                   ],
                 },
               ],
@@ -325,11 +405,28 @@ module.exports = defineMelunePlugin({
                     { id: 'cf-bal', label: '紧凑堆叠', active: prefs.coverFlowSpread === 'balanced', action: 'setCoverFlowSpread', payload: { value: 'balanced' } },
                   ],
                 },
+                {
+                  type: 'filter-chips',
+                  title: '舞台光效风格',
+                  items: [
+                    { id: 'cfs-aurora', label: '极光倒影', active: prefs.coverFlowStyle === 'aurora', action: 'setCoverFlowStyle', payload: { value: 'aurora' } },
+                    { id: 'cfs-minimal', label: '纯净暗场', active: prefs.coverFlowStyle === 'minimal', action: 'setCoverFlowStyle', payload: { value: 'minimal' } },
+                  ],
+                },
               ],
             },
             {
               title: '2×2 封面矩阵视觉微调',
               blocks: [
+                {
+                  type: 'filter-chips',
+                  title: '手机与大屏砖块密度',
+                  items: [
+                    { id: 'md-auto', label: '智能适配 (推荐)', active: prefs.mosaicDensity === 'auto', action: 'setMosaicDensity', payload: { value: 'auto' } },
+                    { id: 'md-compact', label: '紧凑多封面', active: prefs.mosaicDensity === 'compact', action: 'setMosaicDensity', payload: { value: 'compact' } },
+                    { id: 'md-spacious', label: '大气特写', active: prefs.mosaicDensity === 'spacious', action: 'setMosaicDensity', payload: { value: 'spacious' } },
+                  ],
+                },
                 {
                   type: 'filter-chips',
                   title: '封面砖块间距',
@@ -338,6 +435,14 @@ module.exports = defineMelunePlugin({
                     { id: 'gap-2', label: '微缝 2px', active: prefs.tileGap === 2, action: 'setGap', payload: { gap: 2 } },
                     { id: 'gap-6', label: '宽松 6px', active: prefs.tileGap === 6, action: 'setGap', payload: { gap: 6 } },
                   ],
+                },
+                {
+                  type: 'toggle',
+                  id: 'folia-show-vinyl',
+                  label: '中央主卡半露旋转黑胶',
+                  sub: '开启时矩阵自动向左光学微移，保证主封面与黑胶整体居中',
+                  value: prefs.showVinyl,
+                  action: 'toggleShowVinyl',
                 },
                 {
                   type: 'toggle',
@@ -365,6 +470,28 @@ module.exports = defineMelunePlugin({
                 },
               ],
             },
+            {
+              title: '黑胶时钟屏保设置',
+              blocks: [
+                {
+                  type: 'filter-chips',
+                  title: '时钟视觉主题',
+                  items: [
+                    { id: 'clk-vinyl', label: '黑胶摆台', active: prefs.clockStyle === 'vinyl-desk', action: 'setClockStyle', payload: { value: 'vinyl-desk' } },
+                    { id: 'clk-standby', label: '床头大字', active: prefs.clockStyle === 'standby', action: 'setClockStyle', payload: { value: 'standby' } },
+                    { id: 'clk-minimal', label: '极简暗夜', active: prefs.clockStyle === 'minimal', action: 'setClockStyle', payload: { value: 'minimal' } },
+                  ],
+                },
+                {
+                  type: 'toggle',
+                  id: 'folia-clock-seconds',
+                  label: '时钟显示秒数',
+                  sub: '开启后在主时间旁展示跳动秒钟',
+                  value: prefs.clockShowSeconds,
+                  action: 'toggleClockSeconds',
+                },
+              ],
+            },
           );
         }
 
@@ -383,7 +510,7 @@ module.exports = defineMelunePlugin({
         });
 
         return {
-          subtitle: '封面视界 v3.1.0 · 停用即卸载全部横屏与竖版舞台',
+          subtitle: '封面视界 v3.3.0 · 停用即卸载全部横屏与竖版舞台',
           sections,
         };
       },
@@ -422,7 +549,7 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'toggleStageModule') {
           const key = String((payload && payload.key) || '');
-          if (key === 'enableStudio' || key === 'enableMosaic' || key === 'enableCoverFlow') {
+          if (key === 'enableStudio' || key === 'enableMosaic' || key === 'enableCoverFlow' || key === 'enableClock') {
             await savePrefs({ [key]: !prefs[key] });
             ctx.ui.toast(prefs[key] ? '已启用该横屏舞台模块' : '已停用该横屏舞台模块');
           }
@@ -432,15 +559,7 @@ module.exports = defineMelunePlugin({
           const stage = String((payload && payload.stage) || 'studio');
           ctx.ui.setLandscapeStage && ctx.ui.setLandscapeStage(stage);
           ctx.ui.refreshPanel();
-          ctx.ui.toast(`横屏默认舞台已设为：${stage === 'mosaic' ? '封面矩阵' : stage === 'coverflow' ? '3D 封面墙' : '沉浸工作台'}`);
-          return;
-        }
-        if (action === 'toggleDefaultStage') {
-          const cur = ctx.ui.getLandscapeStage ? ctx.ui.getLandscapeStage() : 'studio';
-          const next = cur === 'mosaic' ? 'studio' : 'mosaic';
-          ctx.ui.setLandscapeStage && ctx.ui.setLandscapeStage(next);
-          ctx.ui.refreshPanel();
-          ctx.ui.toast(next === 'mosaic' ? '横屏默认将打开 Folia 封面矩阵' : '横屏默认已恢复沉浸台');
+          ctx.ui.toast(`横屏默认舞台已设为：${stageLabel(stage)}`);
           return;
         }
         if (action === 'previewLandscapeMosaic') {
@@ -463,6 +582,16 @@ module.exports = defineMelunePlugin({
           }
           return;
         }
+        if (action === 'previewLandscapeClock') {
+          if (!prefs.enableClock) await savePrefs({ enableClock: true });
+          if (typeof ctx.ui.previewLandscapeStage === 'function') {
+            ctx.ui.previewLandscapeStage('clock');
+          } else {
+            ctx.ui.setLandscapeStage && ctx.ui.setLandscapeStage('clock');
+            ctx.ui.toast('已设为黑胶时钟屏保，旋转至横屏即可体验');
+          }
+          return;
+        }
         if (action === 'setCoverFlowScale') {
           const v = payload && payload.value === 'compact' ? 'compact' : 'large';
           await savePrefs({ coverFlowScale: v });
@@ -473,6 +602,40 @@ module.exports = defineMelunePlugin({
           const v = payload && payload.value === 'balanced' ? 'balanced' : 'wide';
           await savePrefs({ coverFlowSpread: v });
           ctx.ui.toast(v === 'wide' ? '3D 封面扇面已设为宽幅展开' : '3D 封面扇面已设为紧凑堆叠');
+          return;
+        }
+        if (action === 'setCoverFlowStyle') {
+          const v = payload && payload.value === 'minimal' ? 'minimal' : 'aurora';
+          await savePrefs({ coverFlowStyle: v });
+          ctx.ui.toast(v === 'minimal' ? '3D 封面已切换为纯净暗场风格' : '3D 封面已切换为极光倒影风格');
+          return;
+        }
+        if (action === 'setMosaicDensity') {
+          const raw = String((payload && payload.value) || 'auto');
+          const v = raw === 'compact' || raw === 'spacious' ? raw : 'auto';
+          await savePrefs({ mosaicDensity: v });
+          ctx.ui.toast(
+            v === 'compact' ? '封面矩阵密度已设为紧凑多封面' : v === 'spacious' ? '封面矩阵密度已设为大气特写' : '封面矩阵已设为智能自适应密度',
+          );
+          return;
+        }
+        if (action === 'toggleShowVinyl') {
+          await savePrefs({ showVinyl: !prefs.showVinyl });
+          ctx.ui.toast(prefs.showVinyl ? '已开启矩阵中央黑胶唱片' : '已切换为纯净封面矩阵');
+          return;
+        }
+        if (action === 'setClockStyle') {
+          const raw = String((payload && payload.value) || 'vinyl-desk');
+          const v = raw === 'standby' || raw === 'minimal' ? raw : 'vinyl-desk';
+          await savePrefs({ clockStyle: v });
+          ctx.ui.toast(
+            v === 'standby' ? '黑胶时钟主题已设为床头大字' : v === 'minimal' ? '黑胶时钟主题已设为极简暗夜' : '黑胶时钟主题已设为黑胶摆台',
+          );
+          return;
+        }
+        if (action === 'toggleClockSeconds') {
+          await savePrefs({ clockShowSeconds: !prefs.clockShowSeconds });
+          ctx.ui.toast(prefs.clockShowSeconds ? '黑胶时钟已开启秒数显示' : '黑胶时钟已隐藏秒数显示');
           return;
         }
         if (action === 'setGap') {

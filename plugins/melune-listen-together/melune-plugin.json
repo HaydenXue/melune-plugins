@@ -1,0 +1,29 @@
+{
+  "protocol": "melune-ext/v1",
+  "id": "melune-listen-together",
+  "name": "弥音一起听",
+  "version": "1.0.0",
+  "platforms": [
+    "android",
+    "ios",
+    "desktop"
+  ],
+  "author": "Hayden Xue (@HaydenXue)",
+  "license": "MIT",
+  "category": "utility",
+  "icon": "headphones",
+  "featured": true,
+  "presentation": "sheet",
+  "entrySurface": "none",
+  "tagline": "众乐房实时同步一起听 · 与酷狗概念版/EchoMusic 房间互通 · 点歌聊天 · 邀请海报卡",
+  "description": "官方可选社交扩展：基于当前酷狗概念版账号加入或创建「众乐房」，支持与酷狗概念版及 EchoMusic 房间号直接互通、房主实时同步切歌与播控、听友点歌审核与实时聊天、退居后台悬浮同步胶囊，并支持一键生成高清「一起听邀请海报卡」。卸载或停用后宿主 100% 恢复纯净单机，不留任何冗余入口。",
+  "entry": "index.js",
+  "sha256": "e1d24b3b58b4d2cf58164377505dd52c80bc4b82516a226c9ba3385faa646bec",
+  "minAppVersion": "2.8.6-beta.6",
+  "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-listen-together",
+  "permissions": [
+    "ui.panel",
+    "listen.together",
+    "kugou.auth"
+  ]
+}
