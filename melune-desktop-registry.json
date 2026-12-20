@@ -3,7 +3,7 @@
   "id": "haydenxue-melune-desktop-plugins",
   "name": "弥音 · MELUNE PC 桌面官方扩展源",
   "maintainer": "Hayden Xue (@HaydenXue)",
-  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的独立桌面扩展清单：含弥音接力、网易云 / QQ 音乐 / 汽水音乐音源、歌曲下载、音源解灰等跨平台官方插件，全部附带 SHA-256 强制校验。",
+  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、歌词净化、听歌识曲与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
   "homepage": "https://github.com/HaydenXue/melune-plugins",
   "updatedAt": "2026-12-20",
   "plugins": [
@@ -41,111 +41,9 @@
     },
     {
       "protocol": "melune-ext/v1",
-      "id": "melune-netease-cloud",
-      "name": "网易云源",
-      "version": "1.6.3",
-      "platforms": [
-        "android",
-        "ios",
-        "desktop"
-      ],
-      "author": "Hayden Xue (@HaydenXue)",
-      "license": "MIT",
-      "category": "audio",
-      "icon": "netease",
-      "featured": false,
-      "presentation": "page",
-      "entrySurface": "library",
-      "tagline": "官方网页安全登录（防 -462 风控）· 免登录热榜/链接直读 · 黑胶无损与 4 并发导入",
-      "description": "全新无边框 Apple Music 海报墙工作台：开箱免登录浏览网易云官方热榜与曲库直搜，支持粘贴歌单/个人主页链接或 UID 零风控直听及 4 并发迁入弥音；折叠收纳 PC type:3 扫码与 MUSIC_U Cookie 登录，并作为网易云无损音源通道服务解灰与换源。",
-      "entry": "index.js",
-      "sha256": "9013c746dbafec1e13643ee659730aaccc92811ac61b25a07bbd928f73553c88",
-      "minAppVersion": "2.8.3-beta.1",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-netease-cloud",
-      "permissions": [
-        "network",
-        "storage",
-        "kugou.api",
-        "kugou.playlist",
-        "audio.resolver",
-        "player.control",
-        "ui.panel"
-      ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-netease-cloud/index.js"
-    },
-    {
-      "protocol": "melune-ext/v1",
-      "id": "melune-qq-music",
-      "name": "QQ音乐",
-      "version": "1.4.2",
-      "platforms": [
-        "android",
-        "ios",
-        "desktop"
-      ],
-      "author": "Hayden Xue (@HaydenXue)",
-      "license": "MIT",
-      "category": "audio",
-      "icon": "qqmusic",
-      "featured": false,
-      "presentation": "page",
-      "entrySurface": "library",
-      "tagline": "微信 / QQ 扫码 + 官方网页安全登录 · 真实头像绿钻与红心/自建/收藏歌单 · 无损播流",
-      "description": "纯端侧直连 QQ 音乐 musicu.fcg 接口：统一 Apple Music 海报墙工作台，开箱免登录浏览 QQ 音乐热歌榜/飙升榜/新歌榜并直接搜歌试听，支持粘贴任意 QQ 音乐歌单分享链接 4 并发迁入弥音，亦可折叠导入浏览器 Cookie 解锁个人歌单与高音质播流。",
-      "entry": "index.js",
-      "sha256": "575a0e87792f9ec992d5b94e0cbdf35a10ef9d5cd01b9de251343eee09c3ca31",
-      "minAppVersion": "2.8.3-beta.1",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qq-music",
-      "permissions": [
-        "network",
-        "storage",
-        "kugou.api",
-        "kugou.playlist",
-        "audio.resolver",
-        "player.control",
-        "ui.panel"
-      ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-qq-music/index.js"
-    },
-    {
-      "protocol": "melune-ext/v1",
-      "id": "melune-qishui-music",
-      "name": "汽水音乐",
-      "version": "1.4.2",
-      "platforms": [
-        "android",
-        "ios",
-        "desktop"
-      ],
-      "author": "Hayden Xue (@HaydenXue)",
-      "license": "MIT",
-      "category": "audio",
-      "icon": "qishui",
-      "featured": false,
-      "presentation": "page",
-      "entrySurface": "library",
-      "tagline": "免登录分享链接直解（零风控）· 抖音热榜 · 账号登录为实验性折叠功能",
-      "description": "开箱零风控免登录汽水歌单/单曲分享链接直解、4 并发导入弥音曲库与抖音热播精选歌单；折叠区提供抖音官方网页登录与智能 Cookie 解析（实验性，受平台风控影响时推荐直接使用分享链接直解）。",
-      "entry": "index.js",
-      "sha256": "fb5bf3ce6251503bb96658f1739a135bbd1a5c31995ae2e0d184738503707fa7",
-      "minAppVersion": "2.8.3-beta.1",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qishui-music",
-      "permissions": [
-        "network",
-        "storage",
-        "kugou.api",
-        "kugou.playlist",
-        "audio.resolver",
-        "player.control",
-        "ui.panel"
-      ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-qishui-music/index.js"
-    },
-    {
-      "protocol": "melune-ext/v1",
       "id": "melune-lx-source-adapter",
       "name": "自定音源",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "platforms": [
         "android",
         "ios",
@@ -158,8 +56,8 @@
       "featured": false,
       "presentation": "page",
       "entrySurface": "library",
-      "tagline": "纯空壳 LX 自定义源脚本协议兼容层 · 零内置源 · 需用户自行导入",
-      "description": "纯空壳自定义音源脚本运行时（兼容标准 globalThis.lx v2 协议）：不内置、不分发任何第三方音源脚本或音频接口。用户确认免责声明后，可自行导入本地或自定义 URL 的脚本参与弥音解灰与换源链路，支持多脚本启停与独立隔离运行。",
+      "tagline": "纯空壳扩展协议适配层 · 零内置源 · 需用户自行导入",
+      "description": "纯空壳扩展脚本运行时（兼容标准 globalThis.lx v2 协议）：不内置、不分发任何第三方脚本或音频接口。用户确认免责声明后，可自行导入本地或自定义 URL 的合规脚本，支持多脚本启停与独立隔离运行。",
       "entry": "index.js",
       "sha256": "e548be6e1477f80f1614bae6e5bbb3169bab557b6dbce3ac137e5f176adcf476",
       "minAppVersion": "2.8.5-beta.2",
@@ -171,73 +69,6 @@
         "ui.panel"
       ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-lx-source-adapter/index.js"
-    },
-    {
-      "protocol": "melune-ext/v1",
-      "id": "melune-song-download",
-      "name": "歌曲下载",
-      "version": "1.2.0",
-      "platforms": [
-        "android",
-        "ios",
-        "desktop"
-      ],
-      "author": "Hayden Xue (@HaydenXue)",
-      "license": "MIT",
-      "category": "utility",
-      "icon": "download",
-      "featured": true,
-      "presentation": "page",
-      "entrySurface": "library",
-      "tagline": "原声音质流式下载 · ID3v2/FLAC 封面歌词内嵌 · 双语 .lrc 与解灰联动",
-      "description": "移植自 EchoMusic 歌曲下载器核心能力：支持单曲、正在播放及歌单勾选多选下载（1–4 并发 FIFO 调度与随时暂停/恢复），原生端流式写入 MP3 (ID3v2.3) 与 FLAC 专辑封面及歌词标签、自动导出双语 .lrc 歌词、联动音源解灰，默认保存至公开目录 Music/MELUNE 并支持系统文件管理器（SAF）自选目录。",
-      "entry": "index.js",
-      "sha256": "c4fee13c96af08c26e27abf0428c70820b71e8f5dccb088775ea719c5b39b709",
-      "minAppVersion": "2.7.0-beta.4",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-song-download",
-      "permissions": [
-        "storage",
-        "kugou.api",
-        "kugou.playlist",
-        "ui.panel"
-      ],
-      "hostPermissions": [
-        "media.local",
-        "media.download",
-        "player.control"
-      ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-song-download/index.js"
-    },
-    {
-      "protocol": "melune-ext/v1",
-      "id": "melune-smart-unblock",
-      "name": "音源解灰",
-      "version": "2.1.1",
-      "platforms": [
-        "android",
-        "ios",
-        "desktop"
-      ],
-      "author": "Hayden Xue (@HaydenXue)",
-      "license": "MIT",
-      "category": "audio",
-      "icon": "sparkles",
-      "featured": true,
-      "presentation": "sheet",
-      "tagline": "直连多通道解灰 · 联动已装网易云/QQ 源 · 酷狗异版/酷我/咪咕/B站防试听校验",
-      "description": "v2.1 全面剔除已失效第三方中转，支持联动已安装的网易云/QQ 音源插件并内置酷狗异版、酷我、网易云、咪咕、B站原版直连 6 通道与可选自建 API；结合歌手词边界、时长与字节门槛校验自动拦截短试听与翻唱错歌。",
-      "entry": "index.js",
-      "sha256": "16e6bf764dc6ec8e4280a2332719111dfcf48975cdf74994c64709e3e56b3446",
-      "minAppVersion": "2.8.0",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-smart-unblock",
-      "permissions": [
-        "network",
-        "kugou.api",
-        "storage",
-        "audio.resolver",
-        "ui.panel"
-      ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-smart-unblock/index.js"
     },
     {
       "protocol": "melune-ext/v1",
@@ -269,64 +100,33 @@
     },
     {
       "protocol": "melune-ext/v1",
-      "id": "melune-daily-checkin",
-      "name": "每日签到",
-      "version": "1.2.2",
-      "author": "Hayden Xue (@HaydenXue)",
-      "license": "MIT",
-      "category": "account",
-      "icon": "calendar-check",
-      "featured": true,
-      "tagline": "每天一键领畅听 VIP，遇风控按号自动熔断冷却",
-      "description": "一键完成酷狗概念版每日畅听与特权升级，自动同步云端全月打卡记录，支持多账号轮签；遇酷狗风控时按账号自动冷却 12 小时避免弹窗打扰。",
-      "entry": "index.js",
-      "sha256": "2af894ad9b71323d607e73ac248cfc3de0edf4945cd4c2b5e507708fe4b9d489",
-      "minAppVersion": "2.5.0",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-daily-checkin",
-      "permissions": [
-        "kugou.api",
-        "kugou.auth",
-        "storage",
-        "ui.panel",
-        "lifecycle.launch"
-      ],
+      "id": "melune-audio-match",
+      "name": "听歌识曲",
+      "version": "2.0.1",
       "platforms": [
         "android",
-        "ios",
         "desktop"
       ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-daily-checkin/index.js"
-    },
-    {
-      "protocol": "melune-ext/v1",
-      "id": "melune-team-vip",
-      "name": "自动组队",
-      "version": "1.2.2",
-      "author": "Hayden Xue (@HaydenXue) · adapted from oneday5799/auto-team-vip (MIT)",
+      "author": "MELUNE Official",
       "license": "MIT",
-      "category": "account",
-      "icon": "users-group",
+      "category": "utility",
+      "icon": "wave-sine",
       "featured": false,
-      "tagline": "开箱全自动建队匹配 3 人车队，遇风控按号自动熔断冷却",
-      "description": "安装即可自动参加酷狗概念版组队瓜分 VIP 活动，自动建队、匹配入队与定时保活；若新号触发酷狗风控将按账号自动熔断冷却 12 小时，绝不重复弹窗打扰。",
+      "presentation": "sheet",
+      "entrySurface": "none",
+      "tagline": "常驻可控识曲悬浮球 · 单击即识 / 双击回应用 / 长按防误关",
+      "description": "启用后在搜索栏右侧提供听歌识曲入口，并支持开启常驻可控悬浮球：待机零占麦吸附屏边，单击随时开始/停止识曲，双击或点返回直达应用识曲页，长按弹出轻确认气泡防误关，识别后一键播放或收藏。",
       "entry": "index.js",
-      "sha256": "1f82fb8773df3410db554fdced01021da443134cde9aa098063de761dc4d6ccd",
-      "minAppVersion": "2.5.0",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-team-vip",
+      "sha256": "1b7c9a4aa7f4f0254666d78b74bf734698eb3523c9b96bdb7ee38cd9de3c22f1",
+      "minAppVersion": "2.7.2-beta.4",
+      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-audio-match",
       "permissions": [
-        "kugou.api",
-        "kugou.auth",
-        "network",
         "storage",
+        "kugou.api",
         "ui.panel",
-        "lifecycle.launch"
+        "player.control"
       ],
-      "platforms": [
-        "android",
-        "ios",
-        "desktop"
-      ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-team-vip/index.js"
+      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-audio-match/index.js"
     }
   ]
 }
