@@ -3,7 +3,7 @@
   "id": "haydenxue-melune-desktop-plugins",
   "name": "弥音 · MELUNE PC 桌面官方扩展源",
   "maintainer": "Hayden Xue (@HaydenXue)",
-  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、歌词净化、听歌识曲与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
+  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、歌词净化与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
   "homepage": "https://github.com/HaydenXue/melune-plugins",
   "updatedAt": "2026-12-20",
   "plugins": [
@@ -97,36 +97,6 @@
         "desktop"
       ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-lyric-cleaner/index.js"
-    },
-    {
-      "protocol": "melune-ext/v1",
-      "id": "melune-audio-match",
-      "name": "听歌识曲",
-      "version": "2.0.1",
-      "platforms": [
-        "android",
-        "desktop"
-      ],
-      "author": "MELUNE Official",
-      "license": "MIT",
-      "category": "utility",
-      "icon": "wave-sine",
-      "featured": false,
-      "presentation": "sheet",
-      "entrySurface": "none",
-      "tagline": "常驻可控识曲悬浮球 · 单击即识 / 双击回应用 / 长按防误关",
-      "description": "启用后在搜索栏右侧提供听歌识曲入口，并支持开启常驻可控悬浮球：待机零占麦吸附屏边，单击随时开始/停止识曲，双击或点返回直达应用识曲页，长按弹出轻确认气泡防误关，识别后一键播放或收藏。",
-      "entry": "index.js",
-      "sha256": "1b7c9a4aa7f4f0254666d78b74bf734698eb3523c9b96bdb7ee38cd9de3c22f1",
-      "minAppVersion": "2.7.2-beta.4",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-audio-match",
-      "permissions": [
-        "storage",
-        "kugou.api",
-        "ui.panel",
-        "player.control"
-      ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-audio-match/index.js"
     }
   ]
 }

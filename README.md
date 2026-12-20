@@ -9,7 +9,7 @@
 
 > **双端同仓分流**：
 > - **移动 / 平板 / 车机 / TV 端** 自动拉取 [`melune-registry.json`](melune-registry.json)（收录 7 款纯净工具与视觉扩展）。
-> - **Windows / macOS PC 桌面端** 自动拉取 [`melune-desktop-registry.json`](melune-desktop-registry.json)（收录 4 款桌面跨平台扩展；本地音乐与歌单迁移已内置于桌面原生工作台）。
+> - **Windows / macOS PC 桌面端** 自动拉取 [`melune-desktop-registry.json`](melune-desktop-registry.json)（收录 3 款桌面跨平台扩展；本地音乐与歌单迁移已内置于桌面原生工作台）。
 
 ---
 
@@ -21,7 +21,7 @@
 | **封面视界** | [`melune-folia`](plugins/melune-folia) | `v3.2.0` | 移动端 | 「流光黑胶画廊」视觉舞台包：竖版动态极光封面墙 + 横屏旋转黑胶矩阵 + 3D 倒影 CoverFlow |
 | **本地音乐** | [`melune-local-music`](plugins/melune-local-music) | `v2.5.1` | 移动端 | MediaStore + SAF 无损本地扫描播放、原生内嵌封面/歌词读取与主流 ROM 通话录音过滤 |
 | **歌词净化** | [`melune-lyric-cleaner`](plugins/melune-lyric-cleaner) | `v1.2.0` | 全平台 | 自动剔除歌词首尾制作人员与平台水印行，还原纯净逐字歌词 |
-| **听歌识曲** | [`melune-audio-match`](plugins/melune-audio-match) | `v2.0.1` | Android & PC | 常驻可控识曲悬浮球与快捷入口，适配多端音频采集 |
+| **听歌识曲** | [`melune-audio-match`](plugins/melune-audio-match) | `v2.0.1` | Android | 常驻可控识曲悬浮球与快捷入口，适配移动端音频采集 |
 | **歌单导入** | [`melune-playlist-import`](plugins/melune-playlist-import) | `v2.0.2` | 移动端 | 纯文本与歌单曲目清单迁入工具，支持预览勾选与分卷写入 |
 | **自定音源** | [`melune-lx-source-adapter`](plugins/melune-lx-source-adapter) | `v1.0.2` | 全平台 | 纯空壳 `globalThis.lx v2` 脚本协议兼容层（零内置源、零分发，需用户确认免责后自主导入） |
 
