@@ -1,7 +1,7 @@
 {
   "protocol": "melune-ext/v1",
   "id": "melune-listen-together",
-  "name": "弥音一起听",
+  "name": "一起听",
   "version": "1.0.0",
   "platforms": [
     "android",

@@ -304,13 +304,13 @@ module.exports = defineMelunePlugin({
                     { label: '已启用舞台', value: `${enabledStageCount} / 4` },
                   ],
                   primaryAction: {
-                    label: prefs.enableCoverFlow ? '立即体验零闪烁 3D 封面墙' : '立即体验封面矩阵',
-                    action: prefs.enableCoverFlow ? 'previewLandscapeCoverFlow' : 'previewLandscapeMosaic',
+                    label: prefs.enableMosaic ? '立即体验 2×2 封面矩阵' : '立即体验零闪烁 3D 封面墙',
+                    action: prefs.enableMosaic ? 'previewLandscapeMosaic' : 'previewLandscapeCoverFlow',
                     disabled: enabledStageCount === 0,
                   },
                   secondaryAction: {
-                    label: prefs.enableClock ? '打开黑胶时钟屏保' : '立即体验封面矩阵',
-                    action: prefs.enableClock ? 'previewLandscapeClock' : 'previewLandscapeMosaic',
+                    label: prefs.enableCoverFlow ? '立即体验 3D 封面墙' : '打开黑胶时钟屏保',
+                    action: prefs.enableCoverFlow ? 'previewLandscapeCoverFlow' : 'previewLandscapeClock',
                     disabled: enabledStageCount === 0,
                   },
                 },
