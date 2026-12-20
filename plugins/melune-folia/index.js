@@ -1,5 +1,5 @@
 /**
- * melune-folia (封面视界) — v3.0.0
+ * melune-folia (封面视界) — v3.2.0
  *
  * Official melune-ext/v1 full visual stage package:
  * 1) 竖版封面视界 (歌单 | 专辑 | 歌手 Apple Watch 球面蜂窝 | 在播队列)
@@ -128,7 +128,7 @@ module.exports = defineMelunePlugin({
     }
 
     registerCapabilities();
-    ctx.log('info', `封面视界 v3.0.0 已就绪 (tab=${prefs.activeUiTab}, studio=${prefs.enableStudio}, mosaic=${prefs.enableMosaic}, coverflow=${prefs.enableCoverFlow})`);
+    ctx.log('info', `封面视界 v3.2.0 已就绪 (tab=${prefs.activeUiTab}, studio=${prefs.enableStudio}, mosaic=${prefs.enableMosaic}, coverflow=${prefs.enableCoverFlow})`);
 
     ctx.registerPanel({
       getBadge() {
@@ -139,7 +139,7 @@ module.exports = defineMelunePlugin({
         if (curStage === 'coverflow' && prefs.enableCoverFlow) {
           return { text: '3D 封面', tone: 'accent' };
         }
-        return { text: 'v3.0.0 就绪', tone: 'success' };
+        return { text: 'v3.2.0 流光黑胶', tone: 'success' };
       },
 
       render() {

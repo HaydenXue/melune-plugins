@@ -1,4 +1,4 @@
-// melune-netease-cloud v1.6.0 (melune-ext/v1)
+// melune-netease-cloud v1.6.3 (melune-ext/v1)
 // Apple Music Editorial Poster-Wall & Playlist Cover Hero Workbench for NetEase Cloud Music:
 // - Official In-App WebView Login (`ctx.auth.openWebLogin`) on music.163.com — cleanly resolves -462 risk checks
 // - Compact profile ribbon + editorial playlist/chart cover hero + tabular rank badges
@@ -625,6 +625,37 @@ module.exports = defineMelunePlugin({
       return bestScore >= 0.62 ? best : null;
     }
 
+    async function resolveSafeImportName(rawName) {
+      let clean = String(rawName || '').trim() || '网易云歌单';
+      const reservedRe = /^(?:我喜欢|我喜欢的音乐|我喜欢的歌曲|我收藏的|我收藏的音乐|我的喜欢|我的收藏|默认收藏|默认列表|本地音乐|红心歌单|喜欢|likes?|favorites?)$/i;
+      if (reservedRe.test(clean) || (/喜欢的音乐$/.test(clean) && clean.indexOf('网易云') === -1)) {
+        clean = `网易云 · ${clean}`;
+      }
+      let existing = [];
+      try {
+        if (ctx.kugou && typeof ctx.kugou.listUserPlaylists === 'function') {
+          existing = (await ctx.kugou.listUserPlaylists()) || [];
+        }
+      } catch {
+        existing = [];
+      }
+      const existingNames = new Set(
+        (Array.isArray(existing) ? existing : [])
+          .map((p) => String((p && p.name) || '').trim().toLowerCase())
+          .filter(Boolean),
+      );
+      let candidate = clean;
+      if (existingNames.has(candidate.toLowerCase())) {
+        candidate = `${clean}（网易云导入）`;
+      }
+      let seq = 2;
+      while (existingNames.has(candidate.toLowerCase()) && seq <= 20) {
+        candidate = `${clean}（${seq}）`;
+        seq += 1;
+      }
+      return candidate;
+    }
+
     async function importNeteasePlaylist(playlistId, playlistName) {
       if (importing.active) {
         ctx.ui.toast('已有歌单正在导入中，请稍候');
@@ -638,7 +669,8 @@ module.exports = defineMelunePlugin({
             ? { name: selectedPlaylist.name, tracks: selectedPlaylist.tracks }
             : await fetchNeteasePlaylistTracks(playlistId);
         if (!pre.tracks.length) throw new Error('该歌单暂无可导入曲目');
-        importing.playlistName = pre.name;
+        const targetPlaylistName = await resolveSafeImportName(pre.name);
+        importing.playlistName = targetPlaylistName;
         importing.total = pre.tracks.length;
         ctx.ui.refreshPanel();
 
@@ -666,7 +698,7 @@ module.exports = defineMelunePlugin({
         await Promise.all(Array.from({ length: Math.min(4, pre.tracks.length) }, () => runWorker()));
         const matchedSongs = results.filter(Boolean);
         if (!matchedSongs.length) throw new Error('未能匹配到酷狗曲库曲目，请检查弥音登录态');
-        const created = await ctx.kugou.createPlaylist(pre.name, false);
+        const created = await ctx.kugou.createPlaylist(targetPlaylistName, false);
         const listId = created && (created.listId || created.id);
         if (!listId) throw new Error('创建云端歌单失败，请先登录弥音酷狗账号');
         for (let i = 0; i < matchedSongs.length; i += 30) {
@@ -674,7 +706,7 @@ module.exports = defineMelunePlugin({
         }
         await ctx.kugou.refreshPlaylists();
         ctx.ui.haptic('success');
-        ctx.ui.toast(`已导入「${pre.name}」：写入 ${matchedSongs.length}/${pre.tracks.length} 首`, 3500);
+        ctx.ui.toast(`已新建歌单「${targetPlaylistName}」：写入 ${matchedSongs.length}/${pre.tracks.length} 首`, 3500);
       } catch (e) {
         ctx.ui.toast(`导入失败：${(e && e.message) || '未知错误'}`, 3500);
       } finally {
@@ -919,6 +951,17 @@ module.exports = defineMelunePlugin({
                     payload: { id: selectedPlaylist.id, name: selectedPlaylist.name },
                     disabled: selectedPlaylist.loading || !selectedPlaylist.tracks.length,
                   },
+                },
+                {
+                  type: 'button-row',
+                  buttons: [
+                    {
+                      id: 'ncmCopyPlaylistLink',
+                      label: '复制网易云歌单链接',
+                      action: 'copyPlaylistLink',
+                      payload: { id: selectedPlaylist.id },
+                    },
+                  ],
                 },
                 {
                   type: 'track-list',
@@ -1314,6 +1357,15 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'importPlaylist' && payload && payload.id) {
           await importNeteasePlaylist(String(payload.id), String(payload.name || '网易云歌单'));
+          return;
+        }
+        if (action === 'copyPlaylistLink' && payload && payload.id) {
+          const shareUrl = `https://music.163.com/#/playlist?id=${encodeURIComponent(String(payload.id))}`;
+          if (ctx.ui && typeof ctx.ui.copy === 'function') {
+            await ctx.ui.copy(shareUrl);
+            ctx.ui.haptic('success');
+            ctx.ui.toast('已复制网易云歌单链接');
+          }
           return;
         }
         if (action === 'resetDeviceId') {

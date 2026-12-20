@@ -5,7 +5,7 @@
   "maintainer": "Hayden Xue (@HaydenXue)",
   "description": "面向 MELUNE v2.5.0+（melune-ext/v1）的独立开源扩展仓库，全部插件均附带强制 SHA-256 校验。",
   "homepage": "https://github.com/HaydenXue/melune-plugins",
-  "updatedAt": "2026-12-19",
+  "updatedAt": "2026-12-20",
   "plugins": [
     {
       "protocol": "melune-ext/v1",
@@ -103,7 +103,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-folia",
       "name": "封面视界",
-      "version": "3.1.0",
+      "version": "3.2.0",
       "platforms": [
         "android",
         "ios",
@@ -115,10 +115,10 @@
       "icon": "layout-grid",
       "featured": true,
       "presentation": "sheet",
-      "tagline": "完整视觉舞台包：竖版封面视界 + 横屏沉浸台 / 2×2 矩阵 / 3D 封面墙",
-      "description": "全面承接竖版「封面视界」（Apple Watch 蜂窝歌手簇 + 290ms 弹簧切换）与横屏三大舞台引擎（沉浸工作台、2×2 封面矩阵、零闪烁 3D 封面墙）；停用即回归纯净竖屏播放器。",
+      "tagline": "流光黑胶画廊：动态极光封面墙 + 半露旋转黑胶矩阵 + 3D 镜面倒影唱片流",
+      "description": "全新苹果旗舰「流光黑胶画廊」视觉舞台包：竖屏封面墙支持动态专辑极光与微透镜景深、真音频跳动音波；横屏封面矩阵配备高清封面、半露旋转黑胶唱片与液态玻璃浮岛；3D CoverFlow 呈现经典镜面地板倒影与聚焦光晕。",
       "entry": "index.js",
-      "sha256": "32310b241578b0139c1814e916ced600526c2c3503417b0b70c326e64ced4509",
+      "sha256": "94f31d56cb72ba260ca59f8a7e58bcdd575d97524753d58b36a53f387e3d8871",
       "minAppVersion": "2.7.0-beta.3",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-folia",
       "permissions": [
@@ -225,7 +225,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-netease-cloud",
       "name": "网易云源",
-      "version": "1.6.2",
+      "version": "1.6.3",
       "platforms": [
         "android",
         "ios",
@@ -241,7 +241,7 @@
       "tagline": "官方网页安全登录（防 -462 风控）· 免登录热榜/链接直读 · 黑胶无损与 4 并发导入",
       "description": "全新无边框 Apple Music 海报墙工作台：开箱免登录浏览网易云官方热榜与曲库直搜，支持粘贴歌单/个人主页链接或 UID 零风控直听及 4 并发迁入弥音；折叠收纳 PC type:3 扫码与 MUSIC_U Cookie 登录，并作为网易云无损音源通道服务解灰与换源。",
       "entry": "index.js",
-      "sha256": "ccd7d118b7a571e776973e4d041bd12172854d9307c8f2ff0a9fb265dfa2cd2f",
+      "sha256": "9013c746dbafec1e13643ee659730aaccc92811ac61b25a07bbd928f73553c88",
       "minAppVersion": "2.8.3-beta.1",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-netease-cloud",
       "permissions": [
@@ -293,7 +293,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-qishui-music",
       "name": "汽水音乐",
-      "version": "1.4.1",
+      "version": "1.4.2",
       "platforms": [
         "android",
         "ios",
@@ -309,7 +309,7 @@
       "tagline": "免登录分享链接直解（零风控）· 抖音热榜 · 账号登录为实验性折叠功能",
       "description": "开箱零风控免登录汽水歌单/单曲分享链接直解、4 并发导入弥音曲库与抖音热播精选歌单；折叠区提供抖音官方网页登录与智能 Cookie 解析（实验性，受平台风控影响时推荐直接使用分享链接直解）。",
       "entry": "index.js",
-      "sha256": "f860ac1bf56261cb3a71764ec1b535918708ab9644826d69a1d54c13ed97c2df",
+      "sha256": "fb5bf3ce6251503bb96658f1739a135bbd1a5c31995ae2e0d184738503707fa7",
       "minAppVersion": "2.8.3-beta.1",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qishui-music",
       "permissions": [
@@ -327,7 +327,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-qq-music",
       "name": "QQ音乐",
-      "version": "1.4.1",
+      "version": "1.4.2",
       "platforms": [
         "android",
         "ios",
@@ -343,7 +343,7 @@
       "tagline": "微信 / QQ 扫码 + 官方网页安全登录 · 真实头像绿钻与红心/自建/收藏歌单 · 无损播流",
       "description": "纯端侧直连 QQ 音乐 musicu.fcg 接口：统一 Apple Music 海报墙工作台，开箱免登录浏览 QQ 音乐热歌榜/飙升榜/新歌榜并直接搜歌试听，支持粘贴任意 QQ 音乐歌单分享链接 4 并发迁入弥音，亦可折叠导入浏览器 Cookie 解锁个人歌单与高音质播流。",
       "entry": "index.js",
-      "sha256": "b6e7b22c978346a5ec4c183781c7ef4152a6e6e76c265695fd48f9cee5d93625",
+      "sha256": "575a0e87792f9ec992d5b94e0cbdf35a10ef9d5cd01b9de251343eee09c3ca31",
       "minAppVersion": "2.8.3-beta.1",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-qq-music",
       "permissions": [

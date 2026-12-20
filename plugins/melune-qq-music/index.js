@@ -1,4 +1,4 @@
-// melune-qq-music v1.4.0 (melune-ext/v1)
+// melune-qq-music v1.4.2 (melune-ext/v1)
 // On-device QQ Music bridge plugin powered by official Android musicu.fcg CGI + In-App WebView Login:
 // - Official In-App WebView Login (`ctx.auth.openWebLogin`) on y.qq.com (fallback alongside WeChat/QQ QR & SMS)
 // - Protocol-verified QR Login (aligned with luren-dc/QQMusicApi):
@@ -1480,6 +1480,37 @@ module.exports = defineMelunePlugin({
       }
     }
 
+    async function resolveSafeImportName(rawName) {
+      let clean = String(rawName || '').trim() || 'QQ音乐歌单';
+      const reservedRe = /^(?:我喜欢|我喜欢的音乐|我喜欢的歌曲|我收藏的|我收藏的音乐|我的喜欢|我的收藏|默认收藏|默认列表|本地音乐|红心歌单|喜欢|likes?|favorites?)$/i;
+      if (reservedRe.test(clean) || (/喜欢的音乐$/.test(clean) && clean.indexOf('QQ') === -1)) {
+        clean = `QQ音乐 · ${clean}`;
+      }
+      let existing = [];
+      try {
+        if (ctx.kugou && typeof ctx.kugou.listUserPlaylists === 'function') {
+          existing = (await ctx.kugou.listUserPlaylists()) || [];
+        }
+      } catch {
+        existing = [];
+      }
+      const existingNames = new Set(
+        (Array.isArray(existing) ? existing : [])
+          .map((p) => String((p && p.name) || '').trim().toLowerCase())
+          .filter(Boolean),
+      );
+      let candidate = clean;
+      if (existingNames.has(candidate.toLowerCase())) {
+        candidate = `${clean}（QQ音乐导入）`;
+      }
+      let seq = 2;
+      while (existingNames.has(candidate.toLowerCase()) && seq <= 20) {
+        candidate = `${clean}（${seq}）`;
+        seq += 1;
+      }
+      return candidate;
+    }
+
     async function importSelectedPlaylist() {
       if (!selectedPlaylist || !selectedPlaylist.tracks.length) return;
       if (importing.active) {
@@ -1487,8 +1518,8 @@ module.exports = defineMelunePlugin({
         return;
       }
       const tracks = selectedPlaylist.tracks;
-      const name = selectedPlaylist.name || 'QQ 音乐歌单';
-      importing = { active: true, playlistName: name, done: 0, total: tracks.length, matched: 0, statusText: '4 并发匹配弥音曲库…' };
+      const targetName = await resolveSafeImportName(selectedPlaylist.name || 'QQ音乐歌单');
+      importing = { active: true, playlistName: targetName, done: 0, total: tracks.length, matched: 0, statusText: '4 并发匹配弥音曲库…' };
       ctx.ui.refreshPanel();
       try {
         const results = new Array(tracks.length).fill(null);
@@ -1515,7 +1546,7 @@ module.exports = defineMelunePlugin({
         await Promise.all(Array.from({ length: Math.min(4, tracks.length) }, () => runWorker()));
         const matchedSongs = results.filter(Boolean);
         if (!matchedSongs.length) throw new Error('未能匹配到酷狗曲库曲目，请检查弥音登录态');
-        const created = await ctx.kugou.createPlaylist(name, false);
+        const created = await ctx.kugou.createPlaylist(targetName, false);
         const listId = created && (created.listId || created.id);
         if (!listId) throw new Error('创建云端歌单失败，请先登录弥音酷狗账号');
         for (let i = 0; i < matchedSongs.length; i += 30) {
@@ -1523,7 +1554,7 @@ module.exports = defineMelunePlugin({
         }
         await ctx.kugou.refreshPlaylists();
         ctx.ui.haptic('success');
-        ctx.ui.toast(`已导入「${name}」：写入 ${matchedSongs.length}/${tracks.length} 首`, 3500);
+        ctx.ui.toast(`已新建歌单「${targetName}」：写入 ${matchedSongs.length}/${tracks.length} 首`, 3500);
       } catch (e) {
         ctx.ui.toast(`导入失败：${(e && e.message) || '未知错误'}`, 3500);
       } finally {
@@ -1750,6 +1781,16 @@ module.exports = defineMelunePlugin({
                     action: 'importSelected',
                     disabled: selectedPlaylist.loading || !selectedPlaylist.tracks.length,
                   },
+                },
+                {
+                  type: 'button-row',
+                  buttons: [
+                    {
+                      id: 'qqCopyPlaylistLink',
+                      label: '复制 QQ 音乐链接',
+                      action: 'copySelectedLink',
+                    },
+                  ],
                 },
                 {
                   type: 'track-list',
@@ -2166,6 +2207,18 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'importSelected') {
           await importSelectedPlaylist();
+          return;
+        }
+        if (action === 'copySelectedLink' && selectedPlaylist) {
+          const cleanId = String(selectedPlaylist.id || '').replace(/^(?:top_|chart_)/, '');
+          const shareUrl = selectedPlaylist.isChart
+            ? `https://y.qq.com/n/ryqq/toplist/${encodeURIComponent(cleanId)}`
+            : `https://y.qq.com/n/ryqq/playlist/${encodeURIComponent(cleanId)}`;
+          if (ctx.ui && typeof ctx.ui.copy === 'function') {
+            await ctx.ui.copy(shareUrl);
+            ctx.ui.haptic('success');
+            ctx.ui.toast('已复制 QQ 音乐歌单链接');
+          }
           return;
         }
         if (action === 'search') {
