@@ -129,11 +129,18 @@ module.exports = defineMelunePlugin({
                     variant: 'primary',
                     loading: busy,
                   },
+                  {
+                    id: 'btn-lan-plugins',
+                    label: '局域网双向同步插件',
+                    action: 'sync-lan-plugins',
+                    variant: 'secondary',
+                    loading: busy,
+                  },
                   ...(!isDesktop
                     ? [
                         {
                           id: 'btn-lan-stats',
-                          label: '局域网推档案到电脑',
+                          label: '局域网同步档案',
                           action: 'sync-lan-stats',
                           variant: 'secondary',
                           loading: busy,
@@ -191,6 +198,25 @@ module.exports = defineMelunePlugin({
           try {
             const res = await ctx.connect.syncLanStatsNow();
             lastNotice = res.message || (res.ok ? '同步完成' : '同步失败');
+            ctx.ui.toast(lastNotice);
+          } finally {
+            busy = false;
+            ctx.ui.refreshPanel();
+          }
+          return;
+        }
+        if (action === 'sync-lan-plugins' && ctx.connect) {
+          if (typeof ctx.connect.syncLanPluginsNow !== 'function') {
+            lastNotice = '请将弥音升级至 v2.8.7 及以上以使用局域网插件同步';
+            ctx.ui.toast(lastNotice);
+            ctx.ui.refreshPanel();
+            return;
+          }
+          busy = true;
+          ctx.ui.refreshPanel();
+          try {
+            const res = await ctx.connect.syncLanPluginsNow(false);
+            lastNotice = res.message || (res.ok ? '插件双向同步完成' : '插件同步失败');
             ctx.ui.toast(lastNotice);
           } finally {
             busy = false;
