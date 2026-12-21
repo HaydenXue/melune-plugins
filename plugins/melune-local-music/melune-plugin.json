@@ -18,7 +18,7 @@
   "tagline": "本机离线无损播放 · 6 项自定义排序 · 精准读取内嵌封面 · 文件管理器选目录",
   "description": "v2.6.0 新增 6 项高频排序（最新添加/歌名/歌手/专辑/时长/大小，支持正反序切换与记忆），修正已有内嵌封面歌曲仍误报缺失封面的计数问题；支持 Android 文件管理器（SAF）与 MediaStore 混合去重扫描无损音频，自动避开录音。",
   "entry": "index.js",
-  "sha256": "56fceaa9bcc82bbc6a11aab1f706120fdeffa6f434a6ec763eb9f9653ec88f89",
+  "sha256": "9fd817f10e98a1983b90081a218a35c7247bb1dd20f5147d5c3a01348a580524",
   "minAppVersion": "2.7.2-beta.2",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-local-music",
   "permissions": [

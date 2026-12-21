@@ -801,11 +801,16 @@ module.exports = defineMelunePlugin({
         const curId = curTrack ? String(curTrack.id || '') : '';
         const caches = computeGroupCaches();
         const effectiveTracks = caches.visibleTracks;
+        let identifiedCount = 0;
         let missingCoverCount = 0;
         for (const t of effectiveTracks) {
-          const hasCover = Boolean(getSharedCoverForTrack(t, caches));
           const en = enrichMap[t.id];
-          if (!hasCover && !(en && en.hash)) {
+          const hasMatch = Boolean(en && en.hash);
+          if (hasMatch) {
+            identifiedCount += 1;
+          }
+          const hasCover = Boolean(getSharedCoverForTrack(t, caches));
+          if (!hasCover && !hasMatch) {
             missingCoverCount += 1;
           }
         }
