@@ -35,6 +35,18 @@ module.exports = defineMelunePlugin({
 
     // Compiled script runtime instances keyed by script.id
     const runtimes = new Map();
+    // Bounded cache of full Song metadata from searchCandidates -> resolveCandidate
+    const candidateSongCache = new Map();
+    const MAX_CANDIDATE_SONG_CACHE = 200;
+
+    function rememberCandidateSong(candId, song) {
+      if (!candId || !song) return;
+      if (candidateSongCache.size >= MAX_CANDIDATE_SONG_CACHE) {
+        const oldestKey = candidateSongCache.keys().next().value;
+        if (oldestKey) candidateSongCache.delete(oldestKey);
+      }
+      candidateSongCache.set(candId, song);
+    }
 
     async function saveState() {
       await ctx.storage.set(STORAGE_KEY, state);
@@ -308,7 +320,22 @@ module.exports = defineMelunePlugin({
           encodeURIComponent,
           decodeURIComponent,
           Uint8Array,
+          Map,
+          Set,
+          RegExp,
+          Error,
+          Array,
+          Object,
+          String,
+          Number,
+          Boolean,
+          parseInt,
+          parseFloat,
+          isNaN,
+          isFinite,
         };
+        if (typeof atob === 'function') sandboxGlobal.atob = atob;
+        if (typeof btoa === 'function') sandboxGlobal.btoa = btoa;
         sandboxGlobal.globalThis = sandboxGlobal;
         sandboxGlobal.window = sandboxGlobal;
         sandboxGlobal.self = sandboxGlobal;
@@ -348,8 +375,25 @@ module.exports = defineMelunePlugin({
               musicInfo,
             },
           });
+          if (!result) return '';
+          if (typeof result === 'object') {
+            // Reject DRM-encrypted QMC/MFLAC/MGG payloads carrying `ekey` so standard players
+            // never attempt to play raw encrypted streams and can fall through to playable FLAC/320k.
+            const ekey = typeof result.ekey === 'string'
+              ? result.ekey.trim()
+              : typeof result.eKey === 'string'
+                ? result.eKey.trim()
+                : '';
+            if (ekey.length > 0 || result.encrypted === true || result.protectedStream === true) {
+              return '';
+            }
+          }
           const url = typeof result === 'string' ? result.trim() : String((result && result.url) || '').trim();
-          return /^https?:\/\//i.test(url) ? url : '';
+          if (!/^https?:\/\//i.test(url)) return '';
+          if (/\.(?:mflac0?|mgg[01]?|mmp[34]|qmc(?:flac|ogg|[023])|kgm|kgg|vpr|ncm)(?:[?#]|$)/i.test(url)) {
+            return '';
+          }
+          return url;
         },
       };
     }
@@ -366,36 +410,91 @@ module.exports = defineMelunePlugin({
     rebuildRuntimes();
 
     function mapQualityOrder(preferred) {
-      if (preferred === 'high') return ['flac24bit', 'flac', '320k', '128k'];
-      if (preferred === 'flac') return ['flac', '320k', '128k'];
+      if (preferred === 'high') return ['hires', 'flac24bit', 'master', 'atmos', 'flac', '320k', '128k'];
+      if (preferred === 'flac') return ['flac', 'flac24bit', '320k', '128k'];
       if (preferred === '320') return ['320k', '128k'];
       return ['128k'];
     }
 
     function lxQualityToMelune(lxQ) {
-      if (lxQ === 'flac24bit') return 'high';
-      if (lxQ === 'flac') return 'flac';
-      if (lxQ === '320k') return '320';
+      const q = String(lxQ || '').toLowerCase();
+      if (q === 'flac24bit' || q === 'hires' || q === 'master' || q === 'atmos' || q === 'atmos_plus' || q === 'flac_24bit') {
+        return 'high';
+      }
+      if (q === 'flac') return 'flac';
+      if (q === '320k') return '320';
       return '128';
+    }
+
+    function formatLxSinger(song) {
+      if (song && Array.isArray(song.artists) && song.artists.length > 0) {
+        const joined = song.artists
+          .map((a) => String((a && a.name) || '').trim())
+          .filter(Boolean)
+          .join('、');
+        if (joined) return joined;
+      }
+      const raw = String((song && song.artist) || '').trim();
+      if (!raw) return '';
+      return raw.replace(/\s*[/／,，&]\s*/g, '、');
+    }
+
+    function buildLxTypes(song, sourceCode) {
+      const typesObj = {};
+      const typesArr = [];
+      if (sourceCode === 'kg') {
+        const h128 = String((song && song.hash) || '').trim();
+        const h320 = String((song && song.hash320) || '').trim();
+        const hFlac = String((song && song.hashFlac) || '').trim();
+        const hHigh = String((song && song.hashHigh) || '').trim();
+        const addKgType = (key, hashVal) => {
+          if (!hashVal) return;
+          typesObj[key] = { size: '', hash: hashVal };
+          typesArr.push({ type: key, size: '', hash: hashVal });
+        };
+        addKgType('128k', h128);
+        addKgType('320k', h320);
+        addKgType('flac', hFlac);
+        if (hHigh) {
+          addKgType('flac24bit', hHigh);
+          addKgType('hires', hHigh);
+          addKgType('master', hHigh);
+        }
+        return { _types: typesObj, types: typesArr };
+      }
+      const stdQualities = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'master'];
+      for (let i = 0; i < stdQualities.length; i += 1) {
+        const key = stdQualities[i];
+        typesObj[key] = { size: '' };
+        typesArr.push({ type: key, size: '' });
+      }
+      return { _types: typesObj, types: typesArr };
     }
 
     function buildLxMusicInfo(song, sourceCode) {
       const rawId = String((song && song.id) || '').trim();
-      const cleanId = rawId.replace(/^(?:ncm|qqm|qishui)_/i, '');
+      const cleanId = rawId.replace(/^(?:ncm|qqm|qishui|kw|mg)_/i, '');
       const hash = String((song && song.hash) || '').trim();
       const durationSec = Math.max(0, Math.round(Number((song && song.duration) || 0)));
       const min = Math.floor(durationSec / 60);
       const sec = String(durationSec % 60).padStart(2, '0');
+      const primaryId = sourceCode === 'kg' && hash ? hash : cleanId || hash;
+      const builtTypes = buildLxTypes(song, sourceCode);
+      const mixSongId = song && song.mixSongId ? String(song.mixSongId) : '';
       return {
-        id: sourceCode === 'kg' && hash ? hash : cleanId || hash,
-        songmid: sourceCode === 'kg' && hash ? hash : cleanId || hash,
+        id: primaryId,
+        songmid: primaryId,
+        strMediaMid: primaryId,
+        songId: mixSongId || primaryId,
         hash: hash || undefined,
         name: String((song && song.title) || '').trim(),
-        singer: String((song && song.artist) || '').trim(),
+        singer: formatLxSinger(song),
         albumName: String((song && song.album) || '').trim(),
         albumId: song && song.albumId ? String(song.albumId) : '',
         interval: durationSec > 0 ? `${min}:${sec}` : '',
         source: sourceCode,
+        _types: builtTypes._types,
+        types: builtTypes.types,
       };
     }
 
@@ -410,6 +509,7 @@ module.exports = defineMelunePlugin({
       if (song && song.hash && declared.includes('kg')) preferred.push('kg');
       if (rawId.startsWith('ncm_') && declared.includes('wy')) preferred.push('wy');
       if (rawId.startsWith('qqm_') && declared.includes('tx')) preferred.push('tx');
+      if (rawId.startsWith('qishui_') && declared.includes('qs')) preferred.push('qs');
       return preferred;
     }
 
@@ -541,8 +641,10 @@ module.exports = defineMelunePlugin({
           if (!rt.status) continue;
           const srcs = resolveCandidateSourcesForSong(song, rt.sources);
           for (const srcCode of srcs) {
+            const candId = `external:lx-adapter:${rt.record.id}:${srcCode}:${String(song.hash || song.id || '')}`;
+            rememberCandidateSong(candId, song);
             cands.push({
-              id: `external:lx-adapter:${rt.record.id}:${srcCode}`,
+              id: candId,
               channel: 'external',
               channelLabel: `自定义源 · ${rt.record.name}`,
               provider: 'custom',
@@ -573,8 +675,9 @@ module.exports = defineMelunePlugin({
         const supported = Array.isArray(cfg.qualitys) && cfg.qualitys.length ? cfg.qualitys : ['128k', '320k', 'flac'];
         const tryQualities = desiredOrder.filter((q) => supported.includes(q));
         const finalQualities = tryQualities.length ? tryQualities : [supported[0]];
+        const cachedSong = candidateSongCache.get(cand.id) || null;
         const musicInfo = buildLxMusicInfo(
-          {
+          cachedSong || {
             id: cand.externalId,
             hash: srcCode === 'kg' ? cand.externalId : '',
             title: cand.title,
