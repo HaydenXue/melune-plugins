@@ -1,7 +1,8 @@
-// melune-playlist-import v2.0.0 — Redesigned 3-Step Playlist Migration Studio (melune-ext/v1)
+// melune-playlist-import v2.1.0 — Redesigned 3-Step Playlist Migration Studio (melune-ext/v1)
 // Features:
 // - Visual 3-Step Stepper: 1. 来源解析 -> 2. 核对微调预览 -> 3. 云端写入与直达歌单
-// - Platform segmented selector (NetEase / QQ Music / Plain Text) + clean Hero Banners
+// - Platform segmented selector (NetEase / QQ / Spotify / Apple Music / Plain Text) + clean Hero Banners
+// - Public metadata-only Spotify (playlist/album) & Apple Music (playlist/album) parsers (zero DRM / zero audio fetch)
 // - Up to 2,000 tracks paginated fetch, 429 exponential backoff, 25-track checkpoint resume,
 //   per-track include/exclude checkbox, single-track candidate swap workbench, and auto-volume split
 
@@ -144,10 +145,31 @@ function parseSourceInput(rawInput, platformHint) {
   const explicitQq = /^(?:qq|qqmusic|qq音乐)\s*[:：#]\s*(\d{5,15})$/i.exec(text);
   if (explicitQq) return { kind: 'qq', id: explicitQq[1] };
 
+  const spotifyUri = /^spotify:(playlist|album):([A-Za-z0-9]{16,32})$/i.exec(text);
+  if (spotifyUri) {
+    return { kind: 'spotify', collectionType: spotifyUri[1].toLowerCase(), id: spotifyUri[2] };
+  }
+
   const urlMatch = /https?:\/\/[^\s"'<>）)】》]+/i.exec(text);
   const url = urlMatch ? urlMatch[0].replace(/[.,;!?，。；！？]+$/, '') : '';
 
   if (url) {
+    if (/^https?:\/\/(?:spotify\.link|spoti\.fi|spotify\.app\.link)\//i.test(url)) {
+      return { kind: 'spotify-short', url };
+    }
+    if (/open\.spotify\.com/i.test(url)) {
+      const spMatch = /\/(playlist|album)\/([A-Za-z0-9]{16,32})/i.exec(url);
+      if (spMatch) {
+        return { kind: 'spotify', collectionType: spMatch[1].toLowerCase(), id: spMatch[2], url };
+      }
+      return { kind: 'spotify-short', url };
+    }
+    if (/music\.apple\.com/i.test(url)) {
+      const amMatch = /\/(playlist|album)\//i.exec(url);
+      if (amMatch) {
+        return { kind: 'apple', collectionType: amMatch[1].toLowerCase(), url };
+      }
+    }
     if (/^https?:\/\/163cn\.tv\/[a-z0-9]+/i.test(url) || /^https?:\/\/163cn\.link\//i.test(url)) {
       return { kind: 'netease-short', url };
     }
@@ -286,6 +308,258 @@ function extractQqHtmlInitialTracks(html) {
   } catch {
     return null;
   }
+}
+
+function decodeHtmlEntities(input) {
+  return String(input || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ');
+}
+
+function parseIsoDurationSec(raw) {
+  if (typeof raw === 'number' && isFinite(raw)) {
+    return raw > 10000 ? Math.round(raw / 1000) : Math.round(raw);
+  }
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+  if (/^\d+$/.test(s)) {
+    const num = Number(s);
+    return num > 10000 ? Math.round(num / 1000) : num;
+  }
+  const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/i.exec(s);
+  if (!m) return 0;
+  const h = Number(m[1] || 0);
+  const min = Number(m[2] || 0);
+  const sec = Number(m[3] || 0);
+  return Math.round(h * 3600 + min * 60 + sec);
+}
+
+function extractJsonLdCollection(html, fallbackName) {
+  const text = String(html || '');
+  const re = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      const nodes = Array.isArray(parsed) ? parsed : [parsed];
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        if (!node || typeof node !== 'object') continue;
+        const trackField = node.track || (node.mainEntity && node.mainEntity.track);
+        const list = Array.isArray(trackField)
+          ? trackField
+          : trackField && Array.isArray(trackField.itemListElement)
+            ? trackField.itemListElement.map((el) => (el && el.item) || el)
+            : [];
+        if (!list.length) continue;
+        const tracks = [];
+        for (let j = 0; j < list.length && tracks.length < MAX_IMPORT_TRACKS; j += 1) {
+          const item = list[j];
+          if (!item || typeof item !== 'object') continue;
+          const title = decodeHtmlEntities(String(item.name || '').trim());
+          if (!title) continue;
+          let artist = '';
+          const by = item.byArtist || node.byArtist;
+          if (typeof by === 'string') {
+            artist = decodeHtmlEntities(by.trim());
+          } else if (Array.isArray(by)) {
+            artist = by
+              .map((a) => decodeHtmlEntities(String(typeof a === 'string' ? a : (a && a.name) || '').trim()))
+              .filter(Boolean)
+              .join(' / ');
+          } else if (by && typeof by === 'object' && by.name) {
+            artist = decodeHtmlEntities(String(by.name).trim());
+          }
+          tracks.push({
+            title,
+            artist,
+            durationSec: parseIsoDurationSec(item.duration),
+          });
+        }
+        if (tracks.length) {
+          const colName = decodeHtmlEntities(String(node.name || fallbackName || '公开歌单').trim());
+          return { name: colName, tracks };
+        }
+      }
+    } catch {
+      // try next ld+json script
+    }
+  }
+  return null;
+}
+
+function extractSpotifyEmbedTracks(html, collectionType) {
+  const text = String(html || '');
+  if (!text) return null;
+
+  const nextMatch = /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i.exec(text);
+  if (nextMatch) {
+    try {
+      const data = JSON.parse(nextMatch[1]);
+      const stateData =
+        data &&
+        data.props &&
+        data.props.pageProps &&
+        data.props.pageProps.state &&
+        data.props.pageProps.state.data;
+      const entity = stateData && stateData.entity;
+      if (entity && typeof entity === 'object') {
+        const name = decodeHtmlEntities(String(entity.name || entity.title || 'Spotify 歌单').trim());
+        const rawList = Array.isArray(entity.trackList)
+          ? entity.trackList
+          : entity.tracks && Array.isArray(entity.tracks.items)
+            ? entity.tracks.items
+            : [];
+        const tracks = [];
+        for (let i = 0; i < rawList.length && tracks.length < MAX_IMPORT_TRACKS; i += 1) {
+          const row = rawList[i];
+          if (!row || typeof row !== 'object') continue;
+          const t = row.track || row;
+          const title = decodeHtmlEntities(String(t.title || t.name || '').trim());
+          if (!title) continue;
+          let artist = '';
+          if (typeof t.subtitle === 'string' && t.subtitle.trim()) {
+            artist = decodeHtmlEntities(
+              t.subtitle
+                .replace(/\u00a0/g, ' ')
+                .split(/\s*,\s*/)
+                .filter(Boolean)
+                .join(' / '),
+            );
+          } else if (Array.isArray(t.artists)) {
+            artist = t.artists
+              .map((a) => decodeHtmlEntities(String((a && a.name) || '').trim()))
+              .filter(Boolean)
+              .join(' / ');
+          }
+          const durMs = Number(t.duration || t.duration_ms || 0);
+          tracks.push({
+            title,
+            artist,
+            durationSec: durMs > 1000 ? Math.round(durMs / 1000) : Math.round(durMs || 0),
+          });
+        }
+        if (tracks.length) {
+          return {
+            name,
+            tracks,
+            limitedToEmbedCap: collectionType === 'playlist' && tracks.length >= 100,
+          };
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return extractJsonLdCollection(text, 'Spotify 歌单');
+}
+
+function extractAppleMusicTracks(html) {
+  const text = String(html || '');
+  if (!text) return null;
+
+  let pageTitle = '';
+  const ogTitle = /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(text) ||
+    /<title>([^<]+)<\/title>/i.exec(text);
+  if (ogTitle) {
+    pageTitle = decodeHtmlEntities(ogTitle[1])
+      .replace(/\s*[-–—|]\s*Apple\s*Music.*$/i, '')
+      .replace(/\s*on\s+Apple\s*Music.*$/i, '')
+      .trim();
+  }
+
+  const ssrMatch = /<script[^>]+id=["']serialized-server-data["'][^>]*>([\s\S]*?)<\/script>/i.exec(text);
+  if (ssrMatch) {
+    try {
+      const root = JSON.parse(ssrMatch[1]);
+      const tracks = [];
+      const seen = new Set();
+      let discoveredTitle = '';
+      let visited = 0;
+      const MAX_VISITS = 25000;
+
+      const walk = (node, depth) => {
+        if (!node || typeof node !== 'object' || depth > 18 || visited > MAX_VISITS || tracks.length >= MAX_IMPORT_TRACKS) {
+          return;
+        }
+        visited += 1;
+        if (Array.isArray(node)) {
+          for (let i = 0; i < node.length; i += 1) {
+            walk(node[i], depth + 1);
+          }
+          return;
+        }
+
+        if (!discoveredTitle && node.headerDetailSection && node.headerDetailSection.title) {
+          discoveredTitle = decodeHtmlEntities(String(node.headerDetailSection.title).trim());
+        }
+        if (!discoveredTitle && node.seoData && node.seoData.ogTitle) {
+          discoveredTitle = decodeHtmlEntities(String(node.seoData.ogTitle).replace(/\s*on\s+Apple\s*Music.*$/i, '').trim());
+        }
+
+        const isSongLike =
+          (node.type === 'songs' && node.attributes && node.attributes.name) ||
+          (typeof node.title === 'string' &&
+            (typeof node.duration === 'number' || typeof node.durationInMillis === 'number') &&
+            (typeof node.artistName === 'string' || Array.isArray(node.subtitleLinks)));
+
+        if (isSongLike) {
+          let title = '';
+          let artist = '';
+          let durSec = 0;
+          if (node.type === 'songs' && node.attributes) {
+            title = decodeHtmlEntities(String(node.attributes.name || '').trim());
+            artist = decodeHtmlEntities(String(node.attributes.artistName || '').trim());
+            durSec = parseIsoDurationSec(node.attributes.durationInMillis || 0);
+          } else {
+            title = decodeHtmlEntities(String(node.title || '').trim());
+            if (typeof node.artistName === 'string' && node.artistName.trim()) {
+              artist = decodeHtmlEntities(node.artistName.trim());
+            } else if (Array.isArray(node.subtitleLinks)) {
+              artist = node.subtitleLinks
+                .map((l) => decodeHtmlEntities(String((l && l.title) || '').trim()))
+                .filter(Boolean)
+                .join(' / ');
+            }
+            durSec = parseIsoDurationSec(node.durationInMillis || node.duration || 0);
+          }
+          if (title) {
+            const key = `${normalizeText(title)}::${normalizeText(artist)}::${durSec}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              tracks.push({ title, artist, durationSec: durSec });
+            }
+          }
+          return;
+        }
+
+        const keys = Object.keys(node);
+        for (let k = 0; k < keys.length; k += 1) {
+          const val = node[keys[k]];
+          if (val && typeof val === 'object') {
+            walk(val, depth + 1);
+          }
+        }
+      };
+
+      walk(root, 0);
+      if (tracks.length) {
+        return {
+          name: discoveredTitle || pageTitle || 'Apple Music 歌单',
+          tracks,
+        };
+      }
+    } catch {
+      // fall through to ld+json
+    }
+  }
+
+  return extractJsonLdCollection(text, pageTitle || 'Apple Music 歌单');
 }
 
 module.exports = defineMelunePlugin({
@@ -799,6 +1073,68 @@ module.exports = defineMelunePlugin({
           fetched = await fetchQqPlaylist(rid, mySeq);
         } else if (parsed.kind === 'qq') {
           fetched = await fetchQqPlaylist(parsed.id, mySeq);
+        } else if (parsed.kind === 'spotify-short' || parsed.kind === 'spotify') {
+          let spType = parsed.collectionType || 'playlist';
+          let spId = parsed.id || '';
+          if (!spId && parsed.url) {
+            const hop = await ctx.http.getText(parsed.url, { 'User-Agent': DESKTOP_UA }, 10000);
+            const resolvedUrl = (hop && hop.url) || '';
+            const hopBody = (hop && hop.body) || '';
+            const m = /open\.spotify\.com\/(?:intl-[a-z-]+\/)?(playlist|album)\/([A-Za-z0-9]{16,32})/i.exec(
+              `${resolvedUrl}\n${hopBody}`,
+            );
+            if (m) {
+              spType = m[1].toLowerCase();
+              spId = m[2];
+            }
+          }
+          if (!spId) {
+            throw new Error('未能解析 Spotify 歌单/专辑链接，请复制完整 open.spotify.com 公开链接');
+          }
+          sourceLabel = spType === 'album' ? 'Spotify 专辑' : 'Spotify 歌单';
+          ctx.ui.refreshPanel();
+          const embedUrl = `https://open.spotify.com/embed/${spType}/${spId}`;
+          const embedRes = await ctx.http.getText(
+            embedUrl,
+            { 'User-Agent': DESKTOP_UA, 'Accept-Language': 'en-US,en;q=0.9,zh-CN;q=0.8' },
+            12000,
+          );
+          let spParsed = embedRes && embedRes.body ? extractSpotifyEmbedTracks(embedRes.body, spType) : null;
+          if (!spParsed || !spParsed.tracks.length) {
+            const pageRes = await ctx.http.getText(
+              `https://open.spotify.com/${spType}/${spId}`,
+              { 'User-Agent': DESKTOP_UA, 'Accept-Language': 'en-US,en;q=0.9,zh-CN;q=0.8' },
+              12000,
+            );
+            spParsed = pageRes && pageRes.body ? extractSpotifyEmbedTracks(pageRes.body, spType) : null;
+          }
+          if (!spParsed || !spParsed.tracks.length) {
+            throw new Error('未能读取 Spotify 公开曲目，请确认网络可访问 Spotify 且歌单已设为公开');
+          }
+          fetched = {
+            name: spParsed.name || 'Spotify 歌单',
+            tracks: spParsed.tracks.slice(0, MAX_IMPORT_TRACKS),
+            label: spParsed.limitedToEmbedCap
+              ? `Spotify 公开页 · ${spParsed.tracks.length} 首（公开页上限 100 首）`
+              : `Spotify ${spType === 'album' ? '专辑' : '歌单'} · ${spParsed.tracks.length} 首`,
+          };
+        } else if (parsed.kind === 'apple') {
+          sourceLabel = parsed.collectionType === 'album' ? 'Apple Music 专辑' : 'Apple Music 歌单';
+          ctx.ui.refreshPanel();
+          const amRes = await ctx.http.getText(
+            parsed.url,
+            { 'User-Agent': DESKTOP_UA, 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8' },
+            12000,
+          );
+          const amParsed = amRes && amRes.body ? extractAppleMusicTracks(amRes.body) : null;
+          if (!amParsed || !amParsed.tracks.length) {
+            throw new Error('未能读取 Apple Music 公开页面曲目，请确认歌单链接已公开分享');
+          }
+          fetched = {
+            name: amParsed.name || 'Apple Music 歌单',
+            tracks: amParsed.tracks.slice(0, MAX_IMPORT_TRACKS),
+            label: `Apple Music ${parsed.collectionType === 'album' ? '专辑' : '歌单'} · ${amParsed.tracks.length} 首`,
+          };
         } else {
           const today = new Date().toISOString().slice(0, 10);
           fetched = {
@@ -981,21 +1317,40 @@ module.exports = defineMelunePlugin({
                   title: 'QQ 音乐歌单迁入',
                   sub: '粘贴歌单分享链接或纯数字 ID，自动分页抓取全部曲目',
                   badge: '分页支持 2K',
+                  tone: 'emerald',
                   placeholder: '例如：https://y.qq.com/n/ryqq/playlist/8864925782 或直接输入歌单 ID',
                 }
-              : platform === 'text'
+              : platform === 'spotify'
                 ? {
-                    title: '纯文本歌单导入',
-                    sub: '每行一首「歌名 - 歌手」或《歌名》，支持批量去重识别',
-                    badge: '批量识曲',
-                    placeholder: '晴天 - 周杰伦\n七里香 - 周杰伦\n反方向的钟 - 周杰伦',
+                    title: 'Spotify 公开歌单 / 专辑迁入',
+                    sub: '仅读取公开页面的歌名与歌手元数据，再回弥音曲库智能匹配（免登录 / 零音频直连）',
+                    badge: '公开元数据',
+                    tone: 'emerald',
+                    placeholder: '例如：https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M 或专辑链接',
                   }
-                : {
-                    title: '网易云音乐歌单迁入',
-                    sub: '支持长链接、163cn.tv 短链及歌单 ID，请确保歌单已设为公开',
-                    badge: '高命中率',
-                    placeholder: '例如：https://music.163.com/#/playlist?id=24381616 或 163cn.tv 短链',
-                  };
+                : platform === 'apple'
+                  ? {
+                      title: 'Apple Music 歌单 / 专辑迁入',
+                      sub: '粘贴 music.apple.com 公开分享链接，自动提取歌名、歌手与时长元数据并匹配',
+                      badge: '公开元数据',
+                      tone: 'rose',
+                      placeholder: '例如：https://music.apple.com/cn/playlist/xxx/pl.u-xxxx 或专辑链接',
+                    }
+                  : platform === 'text'
+                    ? {
+                        title: '纯文本歌单导入',
+                        sub: '每行一首「歌名 - 歌手」或《歌名》，支持批量去重识别',
+                        badge: '批量识曲',
+                        tone: 'indigo',
+                        placeholder: '晴天 - 周杰伦\n七里香 - 周杰伦\n反方向的钟 - 周杰伦',
+                      }
+                    : {
+                        title: '网易云音乐歌单迁入',
+                        sub: '支持长链接、163cn.tv 短链及歌单 ID，请确保歌单已设为公开',
+                        badge: '高命中率',
+                        tone: 'rose',
+                        placeholder: '例如：https://music.163.com/#/playlist?id=24381616 或 163cn.tv 短链',
+                      };
 
           sections.push({
             blocks: [
@@ -1004,10 +1359,13 @@ module.exports = defineMelunePlugin({
                 id: 'platform',
                 value: platform,
                 action: 'switchPlatform',
+                size: 'sm',
                 options: [
-                  { id: 'netease', label: '网易云音乐' },
-                  { id: 'qq', label: 'QQ 音乐' },
-                  { id: 'text', label: '纯文本清单' },
+                  { id: 'netease', label: '网易云' },
+                  { id: 'qq', label: 'QQ' },
+                  { id: 'spotify', label: 'Spotify' },
+                  { id: 'apple', label: 'Apple' },
+                  { id: 'text', label: '文本' },
                 ],
               },
               {
@@ -1015,7 +1373,7 @@ module.exports = defineMelunePlugin({
                 title: platMeta.title,
                 subtitle: platMeta.sub,
                 badge: platMeta.badge,
-                tone: platform === 'qq' ? 'emerald' : platform === 'text' ? 'indigo' : 'rose',
+                tone: platMeta.tone,
                 primaryAction: phase === 'parsing'
                   ? { label: '正在解析全量曲目…', action: 'stopTask', allowWhileBusy: true, loading: true }
                   : undefined,

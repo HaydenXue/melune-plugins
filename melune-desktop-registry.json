@@ -3,7 +3,7 @@
   "id": "haydenxue-melune-desktop-plugins",
   "name": "弥音 · MELUNE PC 桌面官方扩展源",
   "maintainer": "Hayden Xue (@HaydenXue)",
-  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、弥音一起听、歌词净化与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
+  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、弥音一起听、私有曲库 (Navidrome/Jellyfin/WebDAV)、歌词净化与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
   "homepage": "https://github.com/HaydenXue/melune-plugins",
   "updatedAt": "2026-12-21",
   "plugins": [
@@ -68,6 +68,38 @@
         "kugou.auth"
       ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-listen-together/index.js"
+    },
+    {
+      "protocol": "melune-ext/v1",
+      "id": "melune-media-server",
+      "name": "私有曲库",
+      "version": "1.0.0",
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
+      "author": "Hayden Xue (@HaydenXue)",
+      "license": "MIT",
+      "category": "audio",
+      "icon": "wave-sine",
+      "featured": true,
+      "presentation": "page",
+      "entrySurface": "library",
+      "tagline": "直连 Navidrome / Subsonic / Jellyfin / WebDAV · 原盘无损直通",
+      "description": "连接你自建的 OpenSubsonic / Navidrome、Jellyfin / Emby 或 WebDAV / Alist 私人音乐库，支持多服务器切换、专辑/歌手/歌单/目录浏览与全局搜索接入；默认原盘无损直出，完美搭配弥音 WASAPI / CoreAudio 独占与 USB DAC。",
+      "entry": "index.js",
+      "sha256": "74ea18d268febdd924e2e3778d94cd796cd26d9a663be69b64589cff6dae1b92",
+      "minAppVersion": "2.8.5",
+      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-media-server",
+      "permissions": [
+        "network",
+        "storage",
+        "audio.resolver",
+        "player.control",
+        "ui.panel"
+      ],
+      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-media-server/index.js"
     },
     {
       "protocol": "melune-ext/v1",
