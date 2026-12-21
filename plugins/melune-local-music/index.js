@@ -1,4 +1,4 @@
-// melune-local-music v2.4.0 — Local Audio Library with Embedded Cover Art & Smart Fingerprint Workbench (melune-ext/v1)
+// melune-local-music v2.6.0 — Local Audio Library with Embedded Cover Art, 6-Way Sorting & Smart Fingerprint Workbench (melune-ext/v1)
 // Features:
 // - Clean 3-tab MELUNE Liquid Glass UI: 曲库 (Songs / Artists Grid / Albums Grid / Folders) | 识曲 | 设置
 // - Single-track quick identify + Manual candidate search workbench with duration accuracy badges
@@ -294,6 +294,9 @@ module.exports = defineMelunePlugin({
       }
       return out;
     };
+    const validSortKeys = new Set(['dateAdded', 'title', 'artist', 'album', 'duration', 'sizeBytes']);
+    const sortBy = validSortKeys.has(prefs.sortBy) ? prefs.sortBy : 'dateAdded';
+    const sortOrder = prefs.sortOrder === 'asc' ? 'asc' : 'desc';
     prefs = {
       filterShort: typeof prefs.filterShort === 'boolean' ? prefs.filterShort : true,
       cleanFilename: typeof prefs.cleanFilename === 'boolean' ? prefs.cleanFilename : true,
@@ -304,6 +307,8 @@ module.exports = defineMelunePlugin({
       customFolders: normalizeFolderArray(prefs.customFolders),
       excludedFolders: normalizeFolderArray(prefs.excludedFolders),
       safFolders: normalizeSafFolders(prefs.safFolders),
+      sortBy,
+      sortOrder,
     };
 
     let enrichMap = await ctx.storage.get(STORAGE_ENRICH_MAP_KEY, {});
@@ -438,9 +443,58 @@ module.exports = defineMelunePlugin({
       return meta.coverUrl || caches.albumCovers.get(meta.album) || caches.artistCovers.get(meta.artist) || '';
     }
 
+    function sortLocalTrackList(list) {
+      const key = prefs.sortBy || 'dateAdded';
+      const dir = prefs.sortOrder === 'asc' ? 1 : -1;
+      const metaCache = new Map();
+      const getMeta = (t) => {
+        if (!metaCache.has(t.id)) {
+          metaCache.set(t.id, resolveDisplayMeta(t, enrichMap[t.id], prefs.cleanFilename));
+        }
+        return metaCache.get(t.id);
+      };
+      return list.slice().sort((a, b) => {
+        let cmp = 0;
+        if (key === 'dateAdded') {
+          cmp = Number(a.dateAdded || 0) - Number(b.dateAdded || 0);
+        } else if (key === 'duration') {
+          cmp = Number(a.duration || 0) - Number(b.duration || 0);
+        } else if (key === 'sizeBytes') {
+          cmp = Number(a.sizeBytes || 0) - Number(b.sizeBytes || 0);
+        } else if (key === 'artist') {
+          cmp = String(getMeta(a).artist || '').localeCompare(String(getMeta(b).artist || ''), 'zh-Hans-CN', { numeric: true });
+        } else if (key === 'album') {
+          cmp = String(getMeta(a).album || '').localeCompare(String(getMeta(b).album || ''), 'zh-Hans-CN', { numeric: true });
+        } else {
+          cmp = String(getMeta(a).title || a.fileName || '').localeCompare(String(getMeta(b).title || b.fileName || ''), 'zh-Hans-CN', { numeric: true });
+        }
+        if (cmp !== 0) return cmp * dir;
+        return String(getMeta(a).title || a.fileName || '').localeCompare(String(getMeta(b).title || b.fileName || ''), 'zh-Hans-CN', { numeric: true });
+      });
+    }
+
+    function buildSortChipItems() {
+      const arrow = prefs.sortOrder === 'asc' ? ' ↑' : ' ↓';
+      const defs = [
+        { id: 'dateAdded', label: '最新添加', defaultOrder: 'desc' },
+        { id: 'title', label: '歌名', defaultOrder: 'asc' },
+        { id: 'artist', label: '歌手', defaultOrder: 'asc' },
+        { id: 'album', label: '专辑', defaultOrder: 'asc' },
+        { id: 'duration', label: '时长', defaultOrder: 'desc' },
+        { id: 'sizeBytes', label: '大小', defaultOrder: 'desc' },
+      ];
+      return defs.map((d) => ({
+        id: `sort-${d.id}`,
+        label: prefs.sortBy === d.id ? `${d.label}${arrow}` : d.label,
+        active: prefs.sortBy === d.id,
+        action: 'setSort',
+        payload: { by: d.id, defaultOrder: d.defaultOrder },
+      }));
+    }
+
     function getScopedLibraryTracks() {
       const kw = normalizeText(searchKeyword);
-      return getEffectiveTracks().filter((t) => {
+      const filtered = getEffectiveTracks().filter((t) => {
         const en = enrichMap[t.id];
         const meta = resolveDisplayMeta(t, en, prefs.cleanFilename);
         if (activeGroup) {
@@ -456,6 +510,7 @@ module.exports = defineMelunePlugin({
         }
         return true;
       });
+      return sortLocalTrackList(filtered);
     }
 
     function getIdentifyTracks() {
@@ -661,9 +716,14 @@ module.exports = defineMelunePlugin({
     }
 
     async function enrichBatch(forceAll) {
-      const targetList = getEffectiveTracks().filter((t) => forceAll || !enrichMap[t.id]);
+      const caches = computeGroupCaches();
+      const targetList = getEffectiveTracks().filter((t) => {
+        if (forceAll) return true;
+        if (enrichMap[t.id] && enrichMap[t.id].hash) return false;
+        return !getSharedCoverForTrack(t, caches);
+      });
       if (!targetList.length) {
-        ctx.ui.toast('全部曲目已完成词图匹配');
+        ctx.ui.toast('全部曲目已拥有封面或已完成匹配');
         return;
       }
       const mySeq = ++enrichSeq;
@@ -741,14 +801,14 @@ module.exports = defineMelunePlugin({
         const curId = curTrack ? String(curTrack.id || '') : '';
         const caches = computeGroupCaches();
         const effectiveTracks = caches.visibleTracks;
-        let identifiedCount = 0;
+        let missingCoverCount = 0;
         for (const t of effectiveTracks) {
+          const hasCover = Boolean(getSharedCoverForTrack(t, caches));
           const en = enrichMap[t.id];
-          if (en && en.hash) {
-            identifiedCount += 1;
+          if (!hasCover && !(en && en.hash)) {
+            missingCoverCount += 1;
           }
         }
-        const pendingCount = Math.max(0, effectiveTracks.length - identifiedCount);
 
         const isDesktop = Boolean(ctx.env && ctx.env.isDesktop);
         if (!hasPermission && !effectiveTracks.length) {
@@ -888,6 +948,11 @@ module.exports = defineMelunePlugin({
             sections.push({
               blocks: [
                 {
+                  type: 'filter-chips',
+                  title: '排序方式（再次点按切正反序）',
+                  items: buildSortChipItems(),
+                },
+                {
                   type: 'track-list',
                   emptyText: groupCover ? '暂无匹配曲目' : '该分类下暂无歌曲',
                   items: scoped.slice(0, visibleLimit).map((t, idx) => {
@@ -982,6 +1047,11 @@ module.exports = defineMelunePlugin({
               sections.push({
                 blocks: [
                   {
+                    type: 'filter-chips',
+                    title: '排序方式（再次点按切正反序）',
+                    items: buildSortChipItems(),
+                  },
+                  {
                     type: 'track-list',
                     emptyText: tracks.length ? '未找到匹配的本地歌曲' : '点击上方「扫描」或切到「目录与设置」挑选文件夹',
                     items: shown.map((t, idx) => {
@@ -1018,14 +1088,14 @@ module.exports = defineMelunePlugin({
                         },
                       ]
                     : []),
-                  ...(!enriching && pendingCount > 0
+                  ...(!enriching && missingCoverCount > 0
                     ? [
                         {
                           type: 'button-row',
                           buttons: [
                             {
                               id: 'quietEnrich',
-                              label: `可选：为 ${pendingCount} 首无封面曲目补全词图`,
+                              label: `可选：为 ${missingCoverCount} 首无封面曲目补全词图`,
                               action: 'enrichPending',
                               variant: 'secondary',
                             },
@@ -1471,6 +1541,14 @@ module.exports = defineMelunePlugin({
           }
           editingTrackId = '';
           ctx.ui.refreshPanel();
+          return;
+        }
+        if (action === 'setSort') {
+          const nextBy = String((payload && payload.by) || 'dateAdded');
+          const defOrder = payload && payload.defaultOrder === 'asc' ? 'asc' : 'desc';
+          const nextOrder = prefs.sortBy === nextBy ? (prefs.sortOrder === 'desc' ? 'asc' : 'desc') : defOrder;
+          visibleLimit = TRACK_LIST_PAGE_SIZE;
+          await savePrefs({ sortBy: nextBy, sortOrder: nextOrder });
           return;
         }
         if (action === 'enrichPending') {
