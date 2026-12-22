@@ -1,0 +1,17 @@
+{
+  "protocol": "melune-ext/v1",
+  "id": "melune-starter-demo",
+  "name": "示例扩展 · Starter",
+  "version": "1.0.0",
+  "minAppVersion": "2.8.0",
+  "author": "Your GitHub Handle",
+  "tagline": "5 分钟起手模板：展示面板渲染、持久化存储、播放事件监听与跨端兼容写法",
+  "description": "这是一个开箱即用的 melune-ext/v1 官方起手模板。复制本目录后修改 id/name/index.js，运行 pack-local.mjs 即可直接生成 .melune 离线包拖入弥音实测。",
+  "category": "utility",
+  "icon": "sparkles",
+  "accent": "#3456be",
+  "platforms": ["android", "ios", "desktop"],
+  "permissions": ["storage", "player:read"],
+  "entry": "index.js",
+  "sha256": ""
+}

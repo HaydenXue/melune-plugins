@@ -1,45 +1,78 @@
 # 弥音 · MELUNE 官方纯净扩展源（`melune-ext/v1`）
 
 [![Protocol](https://img.shields.io/badge/Protocol-melune--ext%2Fv1-3456be)](melune-registry.json)
-[![Mobile Registry](https://img.shields.io/badge/Mobile-melune--registry.json-brightgreen)](melune-registry.json)
-[![Desktop Registry](https://img.shields.io/badge/Desktop-melune--desktop--registry.json-3456be)](melune-desktop-registry.json)
+[![Mobile Registry](https://img.shields.io/badge/Mobile-9%20Plugins-brightgreen)](melune-registry.json)
+[![Desktop Registry](https://img.shields.io/badge/Desktop-5%20Plugins-3456be)](melune-desktop-registry.json)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-本仓库是面向 **[弥音 · MELUNE](https://github.com/HaydenXue/puretone)** 的官方社区纯净扩展仓库。主程序与官方商店均严格遵守开源合规原则，不托管、不分发任何第三方平台版权内容抓取、自动化权益脚本或音视频下载插件；全部扩展均支持**独立热更新**、强制 **SHA-256 校验**、**离线导出（`.melune-ext.json` / `.melune-pack.json`）** 与隔离沙箱运行。
+本仓库是面向 **[弥音 · MELUNE](https://github.com/HaydenXue/puretone)** 的官方社区纯净扩展仓库。所有官方扩展均支持**独立热更新（OTA）**、强制 **SHA-256 完整性校验**、**专属 `.melune` 离线包导出/导入** 与隔离沙箱运行。
 
-> **双端同仓分流**：
-> - **移动 / 平板 / 车机 / TV 端** 自动拉取 [`melune-registry.json`](melune-registry.json)（收录 7 款纯净工具与视觉扩展）。
-> - **Windows / macOS PC 桌面端** 自动拉取 [`melune-desktop-registry.json`](melune-desktop-registry.json)（收录 3 款桌面跨平台扩展；本地音乐与歌单迁移已内置于桌面原生工作台）。
+> **双端自动分流**：
+> - **移动 / 平板 / 车机 / TV 端** 自动拉取 [`melune-registry.json`](melune-registry.json)（当前收录 **9 款**纯净工具、视觉与私有库扩展）。
+> - **Windows / macOS PC 桌面端** 自动拉取 [`melune-desktop-registry.json`](melune-desktop-registry.json)（当前收录 **5 款**桌面跨平台扩展；本地音乐与歌单迁移已内置于桌面原生工作台）。
+
+> [!IMPORTANT]
+> **第三方插件独立免责声明**
+> 弥音 · MELUNE 主程序及本协议仅提供开放的 `melune-ext/v1` 扩展规范与沙箱运行环境。官方商店严格遵守开源合规原则，不托管、不分发任何版权内容抓取、音视频下载或自动化权益脚本。
+> **任何由第三方个人或社区独立编写的插件、外部扩展源及离线 `.melune` 文件，均与弥音 · MELUNE 及作者无任何隶属、授权或背书关系**；使用第三方扩展所产生的一切风险与合规责任均由用户及对应插件开发者自行承担。
 
 ---
 
-## 🧩 精选 7 款官方纯净扩展
+## 🧩 精选 9 款官方纯净扩展
 
 | 名称 | 插件 ID | 版本 | 适配平台 | 简介 |
 | :--- | :--- | :---: | :---: | :--- |
-| **弥音接力** | [`melune-connect`](plugins/melune-connect) | `v2.0.0` | 全平台 | 局域网跨端无缝接力（同 Wi-Fi 扫码直连、实时进度同步、本机无损曲库互享与 WebDAV 档案合并） |
-| **封面视界** | [`melune-folia`](plugins/melune-folia) | `v3.2.0` | 移动端 | 「流光黑胶画廊」视觉舞台包：竖版动态极光封面墙 + 横屏旋转黑胶矩阵 + 3D 倒影 CoverFlow |
-| **本地音乐** | [`melune-local-music`](plugins/melune-local-music) | `v2.5.1` | 移动端 | MediaStore + SAF 无损本地扫描播放、原生内嵌封面/歌词读取与主流 ROM 通话录音过滤 |
-| **歌词净化** | [`melune-lyric-cleaner`](plugins/melune-lyric-cleaner) | `v1.2.0` | 全平台 | 自动剔除歌词首尾制作人员与平台水印行，还原纯净逐字歌词 |
-| **听歌识曲** | [`melune-audio-match`](plugins/melune-audio-match) | `v2.0.1` | Android | 常驻可控识曲悬浮球与快捷入口，适配移动端音频采集 |
-| **歌单导入** | [`melune-playlist-import`](plugins/melune-playlist-import) | `v2.0.2` | 移动端 | 纯文本与歌单曲目清单迁入工具，支持预览勾选与分卷写入 |
-| **自定音源** | [`melune-lx-source-adapter`](plugins/melune-lx-source-adapter) | `v1.0.2` | 全平台 | 纯空壳 `globalThis.lx v2` 脚本协议兼容层（零内置源、零分发，需用户确认免责后自主导入） |
+| **弥音接力** | [`melune-connect`](plugins/melune-connect) | `v2.1.0` | 全平台 | 局域网跨端无缝接力（同 Wi-Fi 扫码直连、实时进度同步、本机无损曲库互享、**已装插件双向同步**与 WebDAV 档案合并） |
+| **弥音一起听** | [`melune-listen-together`](plugins/melune-listen-together) | `v1.0.0` | 全平台 | 众乐房一起听：封面流光液态玻璃房间、实时弹幕与酷狗概念版/EchoMusic 房号互通（按需选装） |
+| **私有媒体库** | [`melune-media-server`](plugins/melune-media-server) | `v1.0.0` | 全平台 | 原生接入自建 Navidrome / Subsonic / Jellyfin 私有无损音乐库，与硬件独占直通完美配合 |
+| **封面视界** | [`melune-folia`](plugins/melune-folia) | `v3.3.0` | 移动端 | 纯 GPU 120Hz 单画布 3D 封面流、蜂窝歌手墙与 StandBy 黑胶时钟屏保 |
+| **本地音乐** | [`melune-local-music`](plugins/melune-local-music) | `v2.6.0` | 移动端 | MediaStore + SAF 无损本地扫描播放、内嵌封面歌词解析、6 项排序与通话录音过滤 |
+| **歌词净化** | [`melune-lyric-cleaner`](plugins/melune-lyric-cleaner) | `v1.2.0` | 全平台 | 自动剔除歌词首尾制作人员、编曲制作信息与平台水印行，还原纯净逐字歌词 |
+| **听歌识曲** | [`melune-audio-match`](plugins/melune-audio-match) | `v2.0.1` | Android | 常驻可控声纹/哼唱识曲悬浮球与快捷入口 |
+| **歌单导入** | [`melune-playlist-import`](plugins/melune-playlist-import) | `v2.1.0` | 移动端 | 跨平台纯文本与链接歌单曲目清单迁入工具，支持预览勾选与分卷写入 |
+| **自定音源** | [`melune-lx-source-adapter`](plugins/melune-lx-source-adapter) | `v1.0.3` | 全平台 | 纯空壳 `globalThis.lx v2` 脚本协议兼容层（零内置源、零分发，需用户确认免责后自主导入） |
 
 ---
 
-## 📦 离线包导出与导入
+## 📦 `.melune` 离线插件包导出与安装
 
-在 **MELUNE `v2.8.6-beta.3+`** 中，用户可在「扩展中心」对任意已安装插件执行**单包导出（`.melune-ext.json`）**或**全量备份导出（`.melune-pack.json`）**，并在新设备上通过「导入本地包」一键离线恢复。所有离线包均强制校验 SHA-256 完整性。
+在 **MELUNE `v2.8.6+`** 全端扩展中心中，用户可将任意已安装插件导出为自包含的单插件或合集 **`.melune`** 文件（向下兼容旧版 `.json`），并通过拖入 PC 窗口、双击打开、微信/QQ 分享打开或手机「导入本地包」一键完成 SHA-256 校验与离线安装。
 
 ---
 
-## 📖 开发你自己的 `melune-ext/v1` 扩展
+## 🚀 5 分钟开发你的第一款 `melune-ext/v1` 插件
 
-完整开发规范与安全红线详见主仓库 👉 **[`docs/PLUGIN_SPEC.md`](https://github.com/HaydenXue/puretone/blob/main/docs/PLUGIN_SPEC.md)**。
+无需配置 Android / Rust / Swift 编译环境，只需要 Node.js 和一个纯 JavaScript 文件即可开始：
 
-修改插件后请运行以下命令生成 LF 规范下的 SHA-256 并通过校验：
+### 第 1 步：复制开箱即用的起手模板
+
+```bash
+git clone https://github.com/HaydenXue/melune-plugins.git
+cd melune-plugins
+cp -r templates/starter-plugin plugins/my-awesome-plugin
+```
+
+模板位于 [`templates/starter-plugin/`](templates/starter-plugin/)，包含完整注释的 `melune-plugin.json`、`index.js`（ES2019 规范）与一键本地打包脚本 `pack-local.mjs`。
+
+### 第 2 步：本地一键打包为 `.melune` 真机/桌面实测
+
+```bash
+node templates/starter-plugin/pack-local.mjs plugins/my-awesome-plugin
+```
+
+脚本会自动执行 **低版本 WebView ES2019 语法检查** + **SHA-256 计算**，并输出 `my-awesome-plugin-v1.0.0.melune`：
+- **PC 桌面端**：直接把 `.melune` 文件拖进弥音窗口，或在「扩展中心 → 导入本地包」确认安装；
+- **Android / iOS**：传到手机后在「扩展中心 → 设置 → 导入本地插件包」打开即可实时调试！
+
+### 第 3 步：提交 PR 收录到官方纯净扩展商店
+
+1. 确保插件代码严格遵守 **ES2019 语法**（禁止 `?.`、`??`、`\p{...}`，保障 Android 6–10 车机与电视兼容）；
+2. 确保插件严格遵守开源合规原则（纯工具/视觉/私有协议，不含版权抓取、下载或自动化权益脚本）；
+3. 运行构建与完整性检查并提交 PR：
 
 ```bash
 node scripts/build-registry.mjs
 node scripts/build-registry.mjs --check
 ```
+
+完整协议 API、权限列表与声明式面板组件文档详见主仓库 👉 **[`docs/PLUGIN_SPEC.md`](https://github.com/HaydenXue/puretone/blob/main/docs/PLUGIN_SPEC.md)**。
