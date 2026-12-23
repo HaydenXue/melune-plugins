@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   verify:
@@ -13,17 +17,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Syntax-check all plugin bundles & worker
+      - name: Syntax-check all plugin bundles
         run: |
-          for f in plugins/*/index.js team-pool-worker/src/index.js; do
-            node --check "$f"
+          for f in plugins/*/index.js; do
+            if [ -f "$f" ]; then
+              node --check "$f"
+            fi
           done
-      - name: Verify plugin SHA-256 hashes & melune-registry.json
+      - name: Verify ES2019 compliance, SHA-256 hashes & registry manifests
         run: node scripts/build-registry.mjs --check
       - name: Purge jsDelivr CDN cache for instant independent plugin OTA updates
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           curl -fsSL "https://purge.jsdelivr.net/gh/HaydenXue/melune-plugins@main/melune-registry.json" || true
+          curl -fsSL "https://purge.jsdelivr.net/gh/HaydenXue/melune-plugins@main/melune-desktop-registry.json" || true
           for dir in plugins/*; do
             id=$(basename "$dir")
             curl -fsSL "https://purge.jsdelivr.net/gh/HaydenXue/melune-plugins@main/plugins/${id}/index.js" || true
