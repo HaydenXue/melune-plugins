@@ -30,7 +30,7 @@
 | **歌词净化** | [`melune-lyric-cleaner`](plugins/melune-lyric-cleaner) | `v1.2.0` | 全平台 | 自动剔除歌词首尾制作人员、编曲制作信息与平台水印行，还原纯净逐字歌词 |
 | **听歌识曲** | [`melune-audio-match`](plugins/melune-audio-match) | `v2.0.1` | Android | 常驻可控声纹/哼唱识曲悬浮球与快捷入口 |
 | **歌单导入** | [`melune-playlist-import`](plugins/melune-playlist-import) | `v2.1.0` | 移动端 | 跨平台纯文本与链接歌单曲目清单迁入工具，支持预览勾选与分卷写入 |
-| **自定音源** | [`melune-lx-source-adapter`](plugins/melune-lx-source-adapter) | `v1.0.3` | 全平台 | 纯空壳 `globalThis.lx v2` 脚本协议兼容层（零内置源、零分发，需用户确认免责后自主导入） |
+| **自定音源** | [`melune-lx-source-adapter`](plugins/melune-lx-source-adapter) | `v1.0.4` | 全平台 | 纯空壳 `globalThis.lx v2` 脚本协议兼容层（零内置源，支持单曲锁源与链接导入脚本一键热更新） |
 
 ---
 
@@ -76,3 +76,12 @@ node scripts/build-registry.mjs --check
 ```
 
 完整协议 API、权限列表与声明式面板组件文档详见主仓库 👉 **[`docs/PLUGIN_SPEC.md`](https://github.com/HaydenXue/puretone/blob/main/docs/PLUGIN_SPEC.md)**。
+
+---
+
+## 🌐 3 分钟自建独立的第三方插件源
+
+除了向官方纯净商店提 PR，任何社区开发者都可以使用 [`templates/third-party-registry/`](templates/third-party-registry/) 在自己的 GitHub 仓库托管独立扩展源（内置 GitHub Actions 自动生成 `melune-registry.json` 并计算 SHA-256）：
+
+- 用户在弥音全端「扩展插件 → 扩展源管理」直接填入 `你的用户名/你的仓库名` 或扫 `melune://ext/registry?url=...` 二维码即可一键订阅、多源合并浏览并自动接收独立热更新。
+- **独立免责与非商业声明**：本项目完全免费且开源，**不接受任何商业合作、广告或捐赠**；第三方插件源均由各自作者独立维护并承担全部合规责任，与弥音官方无任何关联。

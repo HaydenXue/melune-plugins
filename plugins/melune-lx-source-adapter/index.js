@@ -12,7 +12,8 @@ module.exports = defineMelunePlugin({
     let state = {
       disclaimerAccepted: false,
       enableAsAudioSource: true,
-      scripts: [], // [{ id, name, version, author, description, homepage, sourceUrl, code, enabled, addedAt }]
+      scripts: [], // [{ id, name, version, author, description, homepage, sourceUrl, code, enabled, addedAt, updatedAt }]
+      pinnedMap: {}, // { [trackKey]: PinnedSource }
     };
 
     try {
@@ -22,6 +23,9 @@ module.exports = defineMelunePlugin({
           disclaimerAccepted: Boolean(saved.disclaimerAccepted),
           enableAsAudioSource: saved.enableAsAudioSource !== false,
           scripts: Array.isArray(saved.scripts) ? saved.scripts.filter((s) => s && typeof s.code === 'string') : [],
+          pinnedMap: (saved.pinnedMap && typeof saved.pinnedMap === 'object' && !Array.isArray(saved.pinnedMap))
+            ? saved.pinnedMap
+            : {},
         };
       }
     } catch {
@@ -31,6 +35,8 @@ module.exports = defineMelunePlugin({
     let urlInput = '';
     let codeInput = '';
     let importing = false;
+    let updatingScriptId = '';
+    let updatingAll = false;
     let activeTab = 'scripts'; // 'scripts' | 'import' | 'about'
 
     // Compiled script runtime instances keyed by script.id
@@ -631,9 +637,165 @@ module.exports = defineMelunePlugin({
       }
     }
 
+    function isHttpScriptUrl(u) {
+      return /^https?:\/\/[^\s]+$/i.test(String(u || '').trim());
+    }
+
+    function appendCacheBuster(rawUrl) {
+      const clean = String(rawUrl || '').trim();
+      const sep = clean.indexOf('?') >= 0 ? '&' : '?';
+      return `${clean}${sep}_melune_t=${Date.now()}`;
+    }
+
+    function buildPinTrackKey(song) {
+      const hash = String((song && song.hash) || '').trim().toLowerCase();
+      if (hash) return `hash:${hash}`;
+      const id = String((song && song.id) || '').trim().toLowerCase();
+      if (id) return `id:${id}`;
+      return '';
+    }
+
+    async function updateScriptFromUrl(scriptId, options) {
+      const silent = Boolean(options && options.silent);
+      const target = state.scripts.find((s) => s.id === scriptId);
+      if (!target || !isHttpScriptUrl(target.sourceUrl)) {
+        if (!silent) ctx.ui.toast('该脚本非链接导入，请重新选择本地文件或链接导入');
+        return { ok: false, changed: false };
+      }
+      updatingScriptId = scriptId;
+      ctx.ui.refreshPanel();
+      try {
+        const res = await ctx.http.request({
+          method: 'GET',
+          url: appendCacheBuster(target.sourceUrl),
+          headers: {
+            'User-Agent': 'MELUNE-CustomSourceAdapter/1.2',
+            Accept: '*/*',
+            'Cache-Control': 'no-cache',
+          },
+          connectTimeoutMs: 12000,
+          readTimeoutMs: 25000,
+        });
+        const status = Number((res && res.status) || 0);
+        const body = String((res && res.body) || '').replace(/^\uFEFF/, '').trim();
+        if (status >= 400 || !body) {
+          throw new Error(`HTTP ${status || '网络错误'}`);
+        }
+        if (body.length > MAX_SCRIPT_CHARS) {
+          throw new Error('远端脚本超过 2MB 体积上限');
+        }
+        const meta = parseScriptHeader(body);
+        const nextRecord = {
+          ...target,
+          name: meta.name,
+          version: meta.version,
+          author: meta.author,
+          description: meta.description,
+          homepage: meta.homepage,
+          code: body,
+          updatedAt: Date.now(),
+        };
+        const probe = createSandboxedLxRuntime(nextRecord);
+        if (probe.error) {
+          throw new Error(`新脚本初始化失败：${probe.error}`);
+        }
+        if (!probe.status) {
+          throw new Error('远端内容不是有效的 LX v2 音源脚本');
+        }
+        const changed = body !== target.code || meta.version !== target.version;
+        state.scripts = state.scripts.map((s) => (s.id === scriptId ? nextRecord : s));
+        await saveState();
+        rebuildRuntimes();
+        if (!silent) {
+          ctx.ui.haptic('success');
+          if (changed) {
+            ctx.ui.toast(`已更新「${nextRecord.name}」v${target.version} -> v${nextRecord.version}`, 3200);
+          } else {
+            ctx.ui.toast(`「${nextRecord.name}」已是最新脚本 (v${nextRecord.version})`, 2600);
+          }
+        }
+        return { ok: true, changed, prevVersion: target.version, nextVersion: nextRecord.version };
+      } catch (err) {
+        if (!silent) {
+          ctx.ui.toast(`更新「${target.name}」失败：${(err && err.message) || '网络异常'}`, 3500);
+        }
+        return { ok: false, changed: false };
+      } finally {
+        updatingScriptId = '';
+        ctx.ui.refreshPanel();
+      }
+    }
+
+    async function updateAllUrlScripts() {
+      const targets = state.scripts.filter((s) => isHttpScriptUrl(s.sourceUrl));
+      if (!targets.length || updatingAll) {
+        ctx.ui.toast('当前没有可在线更新的链接导入脚本');
+        return;
+      }
+      updatingAll = true;
+      ctx.ui.refreshPanel();
+      let updatedCount = 0;
+      let okCount = 0;
+      try {
+        for (let i = 0; i < targets.length; i += 1) {
+          const r = await updateScriptFromUrl(targets[i].id, { silent: true });
+          if (r.ok) okCount += 1;
+          if (r.changed) updatedCount += 1;
+        }
+        ctx.ui.haptic('success');
+        if (updatedCount > 0) {
+          ctx.ui.toast(`已检查 ${targets.length} 个脚本，成功更新 ${updatedCount} 个`, 3200);
+        } else if (okCount > 0) {
+          ctx.ui.toast(`已检查 ${okCount} 个链接脚本，全部为最新版本`, 2800);
+        } else {
+          ctx.ui.toast('脚本源暂时无法访问，请检查网络或代理后重试', 3200);
+        }
+      } finally {
+        updatingAll = false;
+        ctx.ui.refreshPanel();
+      }
+    }
+
     ctx.registerAudioResolver({
       id: 'melune-lx-source-adapter',
       label: '自定义音源脚本适配器',
+      async getPinned(song) {
+        const key = buildPinTrackKey(song);
+        if (!key || !state.pinnedMap) return null;
+        return state.pinnedMap[key] || null;
+      },
+      async pin(song, candidate, resolvedUrl, headers) {
+        const key = buildPinTrackKey(song);
+        if (!key || !candidate) return;
+        if (!state.pinnedMap || typeof state.pinnedMap !== 'object') state.pinnedMap = {};
+        state.pinnedMap[key] = {
+          trackKey: key,
+          channel: candidate.channel || 'external',
+          channelLabel: candidate.channelLabel || '自定义音源',
+          provider: candidate.provider || 'custom',
+          sourcePlatform: candidate.sourcePlatform || '',
+          externalId: candidate.externalId || '',
+          hash: candidate.hash || '',
+          title: candidate.title || (song && song.title) || '',
+          artist: candidate.artist || (song && song.artist) || '',
+          quality: candidate.quality || '320',
+          url: resolvedUrl || '',
+          headers: headers || undefined,
+          urlCachedAt: Date.now(),
+          candidate,
+        };
+        const keys = Object.keys(state.pinnedMap);
+        if (keys.length > 150) {
+          delete state.pinnedMap[keys[0]];
+        }
+        await saveState();
+      },
+      async unpin(song) {
+        const key = buildPinTrackKey(song);
+        if (!key || !state.pinnedMap || !state.pinnedMap[key]) return;
+        delete state.pinnedMap[key];
+        await saveState();
+      },
       async searchCandidates(song, quality) {
         if (!state.disclaimerAccepted || !state.enableAsAudioSource || !runtimes.size) return [];
         const cands = [];
@@ -765,6 +927,7 @@ module.exports = defineMelunePlugin({
         });
 
         if (activeTab === 'scripts') {
+          const urlScriptCount = state.scripts.filter((s) => isHttpScriptUrl(s.sourceUrl)).length;
           sections.push({
             blocks: [
               {
@@ -773,7 +936,7 @@ module.exports = defineMelunePlugin({
                 title: activeCount > 0 ? `已就绪 ${activeCount} 个自定义脚本` : '尚未导入任何自定义脚本',
                 subtitle:
                   activeCount > 0
-                    ? '已接入弥音统一「音源优先级」与「换源」链路；可在设置中调整与酷狗/其他音源的顺序。'
+                    ? '已接入弥音统一「音源优先级」、「单曲锁源」与「换源」链路；链接导入的脚本支持一键热更新。'
                     : '本插件默认纯空壳，请切换到「导入脚本」页自行粘贴源码或输入脚本链接。',
                 badge: state.enableAsAudioSource ? '解析通道开启' : '解析已暂停',
                 tone: activeCount > 0 ? 'indigo' : 'slate',
@@ -782,15 +945,59 @@ module.exports = defineMelunePlugin({
             ],
           });
 
+          if (urlScriptCount > 0) {
+            sections.push({
+              blocks: [
+                {
+                  type: 'button-row',
+                  buttons: [
+                    {
+                      id: 'lxUpdateAllScripts',
+                      label: updatingAll ? '正在检查脚本更新…' : `一键更新全部链接脚本 (${urlScriptCount})`,
+                      action: 'updateAllScripts',
+                      variant: 'primary',
+                    },
+                  ],
+                },
+              ],
+            });
+          }
+
           if (state.scripts.length > 0) {
             for (const sc of state.scripts) {
               const rt = runtimes.get(sc.id);
               const declaredKeys = rt ? Object.keys(rt.sources || {}) : [];
+              const hasRemoteUrl = isHttpScriptUrl(sc.sourceUrl);
               const statusText = !sc.enabled
                 ? '已停用'
                 : rt && rt.status
                   ? `运行中 · 平台 ${declaredKeys.join('/') || '通用'}`
                   : `异常：${(rt && rt.error) || '未初始化'}`;
+              const buttons = [
+                {
+                  id: `toggle_${sc.id}`,
+                  label: sc.enabled ? '停用脚本' : '启用脚本',
+                  action: 'toggleScript',
+                  payload: { id: sc.id },
+                  variant: sc.enabled ? 'secondary' : 'primary',
+                },
+              ];
+              if (hasRemoteUrl) {
+                buttons.push({
+                  id: `update_${sc.id}`,
+                  label: updatingScriptId === sc.id ? '更新中…' : '检查更新',
+                  action: 'updateScript',
+                  payload: { id: sc.id },
+                  variant: 'secondary',
+                });
+              }
+              buttons.push({
+                id: `remove_${sc.id}`,
+                label: '删除',
+                action: 'deleteScript',
+                payload: { id: sc.id },
+                variant: 'danger',
+              });
               sections.push({
                 title: `${sc.name} v${sc.version}`,
                 blocks: [
@@ -801,22 +1008,7 @@ module.exports = defineMelunePlugin({
                   },
                   {
                     type: 'button-row',
-                    buttons: [
-                      {
-                        id: `toggle_${sc.id}`,
-                        label: sc.enabled ? '停用脚本' : '启用脚本',
-                        action: 'toggleScript',
-                        payload: { id: sc.id },
-                        variant: sc.enabled ? 'secondary' : 'primary',
-                      },
-                      {
-                        id: `remove_${sc.id}`,
-                        label: '删除',
-                        action: 'deleteScript',
-                        payload: { id: sc.id },
-                        variant: 'danger',
-                      },
-                    ],
+                    buttons,
                   },
                 ],
               });
@@ -937,6 +1129,14 @@ module.exports = defineMelunePlugin({
             return;
           }
           await importScriptCode(content, `local://${fileName}`);
+          return;
+        }
+        if (action === 'updateScript' && payload && payload.id) {
+          await updateScriptFromUrl(String(payload.id));
+          return;
+        }
+        if (action === 'updateAllScripts') {
+          await updateAllUrlScripts();
           return;
         }
         if (action === 'toggleScript' && payload && payload.id) {

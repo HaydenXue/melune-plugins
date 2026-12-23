@@ -2,7 +2,7 @@
   "protocol": "melune-ext/v1",
   "id": "melune-lx-source-adapter",
   "name": "自定音源",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "platforms": [
     "android",
     "ios",
@@ -18,7 +18,7 @@
   "tagline": "纯空壳扩展协议适配层 · 零内置源 · 需用户自行导入",
   "description": "纯空壳扩展脚本运行时（兼容标准 globalThis.lx v2 协议）：不内置、不分发任何第三方脚本或音频接口。用户确认免责声明后，可自行导入本地或自定义 URL 的合规脚本，支持多脚本启停与独立隔离运行。",
   "entry": "index.js",
-  "sha256": "42a1c00b91ea3a31a3727fd50b62b7206845c60d0f603cc71f25f489ecec9a2e",
+  "sha256": "a439f9a6e5b352db629657316fcddcd5494a9f9bf33af64fe918a3251e1762c2",
   "minAppVersion": "2.8.5-beta.2",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lx-source-adapter",
   "permissions": [
