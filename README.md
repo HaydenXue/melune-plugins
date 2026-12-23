@@ -84,4 +84,5 @@ node scripts/build-registry.mjs --check
 除了向官方纯净商店提 PR，任何社区开发者都可以使用 [`templates/third-party-registry/`](templates/third-party-registry/) 在自己的 GitHub 仓库托管独立扩展源（内置 GitHub Actions 自动生成 `melune-registry.json` 并计算 SHA-256）：
 
 - 用户在弥音全端「扩展插件 → 扩展源管理」直接填入 `你的用户名/你的仓库名` 或扫 `melune://ext/registry?url=...` 二维码即可一键订阅、多源合并浏览并自动接收独立热更新。
+- **开发者 / 插件共建 QQ 群**：`1057534066`（仅限弥音本体 PR 与纯净 `melune-ext/v1` 插件技术交流，申请时需填写 GitHub ID 及熟悉技术栈人工审核；群内严禁讨论或分发灰色/违规音源脚本）。
 - **独立免责与非商业声明**：本项目完全免费且开源，**不接受任何商业合作、广告或捐赠**；第三方插件源均由各自作者独立维护并承担全部合规责任，与弥音官方无任何关联。
