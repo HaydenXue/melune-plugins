@@ -2,7 +2,7 @@
   "protocol": "melune-ext/v1",
   "id": "melune-local-music",
   "name": "本地音乐",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "platforms": [
     "android",
     "ios",
@@ -15,10 +15,10 @@
   "featured": true,
   "presentation": "page",
   "entrySurface": "library",
-  "tagline": "本机离线无损播放 · 6 项自定义排序 · 精准读取内嵌封面 · 文件管理器选目录",
-  "description": "v2.6.0 新增 6 项高频排序（最新添加/歌名/歌手/专辑/时长/大小，支持正反序切换与记忆），修正已有内嵌封面歌曲仍误报缺失封面的计数问题；支持 Android 文件管理器（SAF）与 MediaStore 混合去重扫描无损音频，自动避开录音。",
+  "tagline": "本机离线无损播放 · 专辑原序 · 合唱歌手归并 · 精准读取内嵌封面",
+  "description": "v2.7.0 新增专辑原曲目号排序（自动识别内嵌 Track/Disc 与文件名前缀）、自动归并合唱歌手分组及点击歌手先看专辑选项；支持 Android 文件管理器（SAF）与 MediaStore 混合去重扫描无损音频，自动避开录音。",
   "entry": "index.js",
-  "sha256": "9fd817f10e98a1983b90081a218a35c7247bb1dd20f5147d5c3a01348a580524",
+  "sha256": "995569981fe29f2bf60fa3199465451e65d8fb3dba41270bef8aefd085fa9b45",
   "minAppVersion": "2.7.2-beta.2",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-local-music",
   "permissions": [

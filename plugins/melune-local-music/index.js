@@ -1,4 +1,4 @@
-// melune-local-music v2.6.0 — Local Audio Library with Embedded Cover Art, 6-Way Sorting & Smart Fingerprint Workbench (melune-ext/v1)
+// melune-local-music v2.7.0 — Local Audio Library with Album Track Order, Collab Artist Grouping & Fingerprint Workbench (melune-ext/v1)
 // Features:
 // - Clean 3-tab MELUNE Liquid Glass UI: 曲库 (Songs / Artists Grid / Albums Grid / Folders) | 识曲 | 设置
 // - Single-track quick identify + Manual candidate search workbench with duration accuracy badges
@@ -47,7 +47,7 @@ function normalizeText(input) {
 
 function splitArtistTokens(artist) {
   return String(artist || '')
-    .split(/\s*(?:\/|、|&|,|，|\||;|\bfeat\.?\b|\bft\.?\b|\bx\b)\s*/i)
+    .split(/\s*(?:\/|、|&|,|，|\||;|\b(?:feat|ft)\.?(?=\s|$)|\bx\b)\s*/i)
     .map((s) => normalizeText(s))
     .filter((s) => s.length >= 1);
 }
@@ -294,13 +294,15 @@ module.exports = defineMelunePlugin({
       }
       return out;
     };
-    const validSortKeys = new Set(['dateAdded', 'title', 'artist', 'album', 'duration', 'sizeBytes']);
+    const validSortKeys = new Set(['dateAdded', 'trackOrder', 'title', 'artist', 'album', 'duration', 'sizeBytes']);
     const sortBy = validSortKeys.has(prefs.sortBy) ? prefs.sortBy : 'dateAdded';
     const sortOrder = prefs.sortOrder === 'asc' ? 'asc' : 'desc';
     prefs = {
       filterShort: typeof prefs.filterShort === 'boolean' ? prefs.filterShort : true,
       cleanFilename: typeof prefs.cleanFilename === 'boolean' ? prefs.cleanFilename : true,
       autoEnrichOnScan: Boolean(prefs.autoEnrichOnScan),
+      mergeCollabArtists: Boolean(prefs.mergeCollabArtists),
+      artistAlbumsFirst: Boolean(prefs.artistAlbumsFirst),
       folderFilterMode: prefs.folderFilterMode === 'custom' ? 'custom' : 'smart',
       excludeRecordings: typeof prefs.excludeRecordings === 'boolean' ? prefs.excludeRecordings : true,
       selectedFolders: normalizeFolderArray(prefs.selectedFolders),
@@ -392,12 +394,18 @@ module.exports = defineMelunePlugin({
           if (meta.artist && !artistCovers.has(meta.artist)) artistCovers.set(meta.artist, meta.coverUrl);
         }
 
-        const artistKey = meta.artist || '未知歌手';
+        const rawArtistKey = meta.artist || '未知歌手';
+        const collabParts = String(rawArtistKey)
+          .split(/\s*(?:&|\/|、|,|，|\||;|\b(?:feat|ft)\.?(?=\s|$)|\bx\b)\s*/i)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const artistKey = prefs.mergeCollabArtists && collabParts.length > 1 ? collabParts[0] : rawArtistKey;
         if (!artistMap.has(artistKey)) {
-          artistMap.set(artistKey, { key: artistKey, title: artistKey, count: 0, coverUrl: '' });
+          artistMap.set(artistKey, { key: artistKey, title: artistKey, count: 0, coverUrl: '', members: new Set() });
         }
         const aGrp = artistMap.get(artistKey);
         aGrp.count += 1;
+        for (const mp of collabParts) aGrp.members.add(mp);
         if (!aGrp.coverUrl && meta.coverUrl) aGrp.coverUrl = meta.coverUrl;
 
         const albumKey = meta.album || '未知专辑';
@@ -443,6 +451,21 @@ module.exports = defineMelunePlugin({
       return meta.coverUrl || caches.albumCovers.get(meta.album) || caches.artistCovers.get(meta.artist) || '';
     }
 
+    function extractTrackOrderLocal(t) {
+      const tn = Number((t && t.trackNumber) || 0);
+      const dn = Number((t && t.discNumber) || 0);
+      if (tn > 0) return { disc: dn > 0 ? dn : 1, trackNo: tn };
+      const fn = String((t && (t.fileName || t.title)) || '').trim();
+      const m = /^(?:(\d{1,2})\s*[-_.]\s*)?(\d{1,3})\s*[.\-_、\s]\s*(?=\S)/.exec(fn);
+      if (m) {
+        const parsedTrack = parseInt(m[2], 10);
+        if (parsedTrack > 0 && parsedTrack <= 300) {
+          return { disc: m[1] ? Math.max(1, parseInt(m[1], 10)) : 1, trackNo: parsedTrack };
+        }
+      }
+      return { disc: 99, trackNo: 9999 };
+    }
+
     function sortLocalTrackList(list) {
       const key = prefs.sortBy || 'dateAdded';
       const dir = prefs.sortOrder === 'asc' ? 1 : -1;
@@ -455,7 +478,16 @@ module.exports = defineMelunePlugin({
       };
       return list.slice().sort((a, b) => {
         let cmp = 0;
-        if (key === 'dateAdded') {
+        if (key === 'trackOrder') {
+          const albCmp = String(getMeta(a).album || '').localeCompare(String(getMeta(b).album || ''), 'zh-Hans-CN', { numeric: true });
+          if (albCmp !== 0) {
+            cmp = albCmp;
+          } else {
+            const oa = extractTrackOrderLocal(a);
+            const ob = extractTrackOrderLocal(b);
+            cmp = oa.disc !== ob.disc ? oa.disc - ob.disc : oa.trackNo - ob.trackNo;
+          }
+        } else if (key === 'dateAdded') {
           cmp = Number(a.dateAdded || 0) - Number(b.dateAdded || 0);
         } else if (key === 'duration') {
           cmp = Number(a.duration || 0) - Number(b.duration || 0);
@@ -477,6 +509,7 @@ module.exports = defineMelunePlugin({
       const arrow = prefs.sortOrder === 'asc' ? ' ↑' : ' ↓';
       const defs = [
         { id: 'dateAdded', label: '最新添加', defaultOrder: 'desc' },
+        { id: 'trackOrder', label: '专辑原序', defaultOrder: 'asc' },
         { id: 'title', label: '歌名', defaultOrder: 'asc' },
         { id: 'artist', label: '歌手', defaultOrder: 'asc' },
         { id: 'album', label: '专辑', defaultOrder: 'asc' },
@@ -1402,6 +1435,22 @@ module.exports = defineMelunePlugin({
                   },
                   {
                     type: 'toggle',
+                    id: 'mergeCollabArtists',
+                    label: '自动归并合唱歌手分组',
+                    sub: '将「A & B」「A / B」等合唱歌曲归入主歌手名下，减少零散歌手项',
+                    value: prefs.mergeCollabArtists,
+                    action: 'toggleMergeCollabArtists',
+                  },
+                  {
+                    type: 'toggle',
+                    id: 'artistAlbumsFirst',
+                    label: '点击歌手先展示专辑列表',
+                    sub: '进入歌手分组时优先浏览其专辑卡片，再点专辑按原序听整张',
+                    value: prefs.artistAlbumsFirst,
+                    action: 'toggleArtistAlbumsFirst',
+                  },
+                  {
+                    type: 'toggle',
                     id: 'cleanFilename',
                     label: '智能清洗文件名音质/序号标识',
                     sub: '自动去除“01.”与“[FLAC] [Hi-Res]”后缀，提升识曲命中率',
@@ -1592,6 +1641,16 @@ module.exports = defineMelunePlugin({
           });
           ctx.ui.toast(`已永久屏蔽目录：${targetPath}`);
           if (hasPermission) await performScan(false);
+          return;
+        }
+        if (action === 'toggleMergeCollabArtists') {
+          await savePrefs({ mergeCollabArtists: !prefs.mergeCollabArtists });
+          ctx.ui.toast(prefs.mergeCollabArtists ? '已开启合唱歌手归并' : '已恢复原始歌手分组');
+          return;
+        }
+        if (action === 'toggleArtistAlbumsFirst') {
+          await savePrefs({ artistAlbumsFirst: !prefs.artistAlbumsFirst });
+          ctx.ui.toast(prefs.artistAlbumsFirst ? '点歌手将优先展示专辑' : '点歌手直接展示全部歌曲');
           return;
         }
         if (action === 'toggleCleanFilename') {
