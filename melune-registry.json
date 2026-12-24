@@ -73,7 +73,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-folia",
       "name": "封面视界",
-      "version": "3.3.0",
+      "version": "3.4.0",
       "platforms": [
         "android",
         "ios",
@@ -85,10 +85,10 @@
       "icon": "layout-grid",
       "featured": true,
       "presentation": "sheet",
-      "tagline": "纯画布 120Hz 零闪烁 3D 封面流 · 手机自适应双指缩放矩阵 · 全新黑胶时钟屏保",
-      "description": "v3.3.0 旗舰视觉重构：3D 封面墙彻底重写为单 Canvas GPU 120Hz 透视引擎与原生倒影（告别安卓 WebView 滑动闪屏）；封面矩阵全面适配手机横竖屏，支持双指捏合缩放、光学居中与点背景隐身；新增桌面/床头「黑胶时钟屏保」（支持三套视觉主题与 60 秒 OLED 防烧屏微移）。",
+      "tagline": "重力陀螺仪 / 光标 3D 封面流 · 双指缩放矩阵 · 黑胶时钟屏保 · 竖版球面视界",
+      "description": "v3.4.0 重力 3D 视差进化：3D 封面流与全景矩阵全面接入手机陀螺仪重力感应与桌面光标 3D 倾斜，带相对零点自动校准与实体唱片液态高光扫光；保留单 Canvas 120Hz 零闪烁渲染、双指缩放矩阵与三主题黑胶时钟屏保。",
       "entry": "index.js",
-      "sha256": "2994879c3620825ce2b6abb6c6b02765b2ea4d526c4048bfa51f3d54f1404c5d",
+      "sha256": "c5d2d2361801fd4112cf4c615b07084cf72526529ecfa71aaa2a73ab3f9082cb",
       "minAppVersion": "2.7.0-beta.3",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-folia",
       "permissions": [

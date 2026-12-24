@@ -1,5 +1,5 @@
 /**
- * melune-folia (封面视界) — v3.3.0
+ * melune-folia (封面视界) — v3.4.0
  *
  * Official melune-ext/v1 full visual stage package:
  * 1) 竖版封面视界 (歌单 | 专辑 | 歌手 Apple Watch 球面蜂窝 | 在播队列)
@@ -32,6 +32,8 @@ const DEFAULT_PREFS = {
   coverFlowStyle: 'aurora', // 'aurora' | 'minimal'
   clockStyle: 'vinyl-desk', // 'vinyl-desk' | 'standby' | 'minimal'
   clockShowSeconds: false,
+  gravityParallax: true,
+  gravityStrength: 'normal', // 'subtle' | 'normal' | 'vivid'
 };
 
 function sanitizePrefs(raw) {
@@ -70,6 +72,9 @@ function sanitizePrefs(raw) {
     coverFlowStyle: src.coverFlowStyle === 'minimal' ? 'minimal' : 'aurora',
     clockStyle,
     clockShowSeconds: Boolean(src.clockShowSeconds),
+    gravityParallax: src.gravityParallax !== false,
+    gravityStrength:
+      src.gravityStrength === 'subtle' || src.gravityStrength === 'vivid' ? src.gravityStrength : 'normal',
   };
 }
 
@@ -127,6 +132,8 @@ module.exports = defineMelunePlugin({
             portraitGap: prefs.portraitGap,
             portraitShowCaptions: prefs.portraitShowCaptions,
             portraitDefaultTab: prefs.portraitDefaultTab,
+            gravityParallax: prefs.gravityParallax,
+            gravityStrength: prefs.gravityStrength,
           },
         });
       }
@@ -142,6 +149,8 @@ module.exports = defineMelunePlugin({
             coverFlowScale: prefs.coverFlowScale,
             coverFlowSpread: prefs.coverFlowSpread,
             coverFlowStyle: prefs.coverFlowStyle,
+            gravityParallax: prefs.gravityParallax,
+            gravityStrength: prefs.gravityStrength,
           },
         });
       }
@@ -171,7 +180,7 @@ module.exports = defineMelunePlugin({
     registerCapabilities();
     ctx.log(
       'info',
-      `封面视界 v3.3.0 已就绪 (tab=${prefs.activeUiTab}, studio=${prefs.enableStudio}, mosaic=${prefs.enableMosaic}, coverflow=${prefs.enableCoverFlow}, clock=${prefs.enableClock})`,
+      `封面视界 v3.4.0 已就绪 (tab=${prefs.activeUiTab}, studio=${prefs.enableStudio}, mosaic=${prefs.enableMosaic}, coverflow=${prefs.enableCoverFlow}, clock=${prefs.enableClock}, gravity=${prefs.gravityParallax})`,
     );
 
     ctx.registerPanel({
@@ -186,7 +195,7 @@ module.exports = defineMelunePlugin({
         if (curStage === 'clock' && prefs.enableClock) {
           return { text: '黑胶时钟', tone: 'accent' };
         }
-        return { text: 'v3.3.0 零闪烁', tone: 'success' };
+        return { text: 'v3.4.0 重力 3D', tone: 'success' };
       },
 
       render() {
@@ -496,6 +505,33 @@ module.exports = defineMelunePlugin({
         }
 
         sections.push({
+          title: '3D 重力感应与光标视差',
+          blocks: [
+            {
+              type: 'toggle',
+              id: 'folia-gravity-parallax',
+              label: '3D 封面随重力 / 光标倾斜与扫光',
+              sub: '手机倾斜时 3D 唱片与矩阵产生实体视角偏转和镜面反光（自动以当前握持姿势为零点），桌面端随鼠标产生磁吸 3D 倾斜',
+              value: prefs.gravityParallax,
+              action: 'toggleGravityParallax',
+            },
+            ...(prefs.gravityParallax
+              ? [
+                  {
+                    type: 'filter-chips',
+                    title: '3D 视差倾斜强度',
+                    items: [
+                      { id: 'grav-sub', label: '轻柔', active: prefs.gravityStrength === 'subtle', action: 'setGravityStrength', payload: { value: 'subtle' } },
+                      { id: 'grav-norm', label: '标准', active: prefs.gravityStrength === 'normal', action: 'setGravityStrength', payload: { value: 'normal' } },
+                      { id: 'grav-viv', label: '强烈', active: prefs.gravityStrength === 'vivid', action: 'setGravityStrength', payload: { value: 'vivid' } },
+                    ],
+                  },
+                ]
+              : []),
+          ],
+        });
+
+        sections.push({
           title: '播放页快捷入口',
           blocks: [
             {
@@ -510,7 +546,7 @@ module.exports = defineMelunePlugin({
         });
 
         return {
-          subtitle: '封面视界 v3.3.0 · 停用即卸载全部横屏与竖版舞台',
+          subtitle: '封面视界 v3.4.0 · 重力陀螺仪 3D 视差 + 120Hz 零闪烁全舞台',
           sections,
         };
       },
@@ -656,6 +692,18 @@ module.exports = defineMelunePlugin({
         if (action === 'toggleAutoRecenter') {
           await savePrefs({ autoRecenter: !prefs.autoRecenter });
           ctx.ui.toast(prefs.autoRecenter ? '已开启切歌自动居中回正' : '已关闭切歌自动居中回正');
+          return;
+        }
+        if (action === 'toggleGravityParallax') {
+          await savePrefs({ gravityParallax: !prefs.gravityParallax });
+          ctx.ui.toast(prefs.gravityParallax ? '已开启 3D 重力 / 光标视差' : '已关闭 3D 重力 / 光标视差');
+          return;
+        }
+        if (action === 'setGravityStrength') {
+          const raw = String((payload && payload.value) || 'normal');
+          const v = raw === 'subtle' || raw === 'vivid' ? raw : 'normal';
+          await savePrefs({ gravityStrength: v });
+          ctx.ui.toast(v === 'subtle' ? '3D 视差已设为轻柔' : v === 'vivid' ? '3D 视差已设为强烈' : '3D 视差已设为标准');
           return;
         }
         if (action === 'togglePlayerShortcut') {
