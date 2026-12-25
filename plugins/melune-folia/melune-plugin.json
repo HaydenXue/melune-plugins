@@ -2,7 +2,7 @@
   "protocol": "melune-ext/v1",
   "id": "melune-folia",
   "name": "封面视界",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "platforms": [
     "android",
     "ios",
@@ -14,10 +14,10 @@
   "icon": "layout-grid",
   "featured": true,
   "presentation": "sheet",
-  "tagline": "重力陀螺仪 / 光标 3D 封面流 · 双指缩放矩阵 · 黑胶时钟屏保 · 竖版球面视界",
-  "description": "v3.4.0 重力 3D 视差进化：3D 封面流与全景矩阵全面接入手机陀螺仪重力感应与桌面光标 3D 倾斜，带相对零点自动校准与实体唱片液态高光扫光；保留单 Canvas 120Hz 零闪烁渲染、双指缩放矩阵与三主题黑胶时钟屏保。",
+  "tagline": "Coda 镜面画廊 3D 封面流 · 重力倾斜滑动 · 双指缩放矩阵 · 黑胶时钟屏保",
+  "description": "v3.5.0 镜面画廊与重力倾斜滑动升级：3D 封面流默认启用日白夜黑跟随主题的 Coda 极简镜面画廊（可切换极光影院），新增重力倾斜滑动翻阅与三档灵敏度调节；保留 120Hz 零闪烁单画布渲染、双指缩放矩阵、竖版球面视界与黑胶时钟屏保。",
   "entry": "index.js",
-  "sha256": "c5d2d2361801fd4112cf4c615b07084cf72526529ecfa71aaa2a73ab3f9082cb",
+  "sha256": "498ef537cb3d3de3d4163b67fb7e9e12c9979eced86e1160ced58e82697bd6a1",
   "minAppVersion": "2.7.0-beta.3",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-folia",
   "permissions": [

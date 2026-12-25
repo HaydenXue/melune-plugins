@@ -1,15 +1,42 @@
 /* global defineMelunePlugin */
-// Pure Empty-Shell Custom Source Script Adapter (melune-ext/v1)
+// Pure Empty-Shell Custom Source Script Adapter (melune-ext/v1, strict ES2019)
 // Compliance Notice: Contains ZERO built-in third-party audio sources, URLs, or scripts.
 // Users must explicitly acknowledge third-party script responsibility and import their own scripts.
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
-    const STORAGE_KEY = 'lx_adapter.state.v1';
-    const MAX_SCRIPTS = 8;
-    const MAX_SCRIPT_CHARS = 2000000;
+    var STORAGE_KEY = 'lx_adapter.state.v1';
+    var MAX_SCRIPTS = 8;
+    var MAX_SCRIPT_CHARS = 2000000;
+    var MAX_CANDIDATE_SONG_CACHE = 200;
+    var MAX_CROSS_MATCH_CACHE = 200;
+    var CROSS_MATCH_TTL_MS = 30 * 60 * 1000;
+    var CROSS_MATCH_MISS_TTL_MS = 5 * 60 * 1000;
+    var ASYNC_INIT_TIMEOUT_MS = 1500;
+    var DESKTOP_UA =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    var SEARCHABLE_PLATFORMS = ['tx', 'kw', 'wy', 'kg', 'mg'];
 
-    let state = {
+    function safeLog(level, message) {
+      try {
+        if (typeof ctx.log === 'function') {
+          var lv = level === 'error' || level === 'warn' ? level : 'info';
+          ctx.log(lv, String(message || ''));
+        }
+      } catch (_e) {
+        // ignore logging failure
+      }
+    }
+
+    function safeJsonStringify(val) {
+      try {
+        return JSON.stringify(val);
+      } catch (_e) {
+        return String(val);
+      }
+    }
+
+    var state = {
       disclaimerAccepted: false,
       enableAsAudioSource: true,
       scripts: [], // [{ id, name, version, author, description, homepage, sourceUrl, code, enabled, addedAt, updatedAt }]
@@ -17,41 +44,81 @@ module.exports = defineMelunePlugin({
     };
 
     try {
-      const saved = await ctx.storage.get(STORAGE_KEY, null);
+      var saved = await ctx.storage.get(STORAGE_KEY, null);
       if (saved && typeof saved === 'object') {
         state = {
           disclaimerAccepted: Boolean(saved.disclaimerAccepted),
           enableAsAudioSource: saved.enableAsAudioSource !== false,
-          scripts: Array.isArray(saved.scripts) ? saved.scripts.filter((s) => s && typeof s.code === 'string') : [],
-          pinnedMap: (saved.pinnedMap && typeof saved.pinnedMap === 'object' && !Array.isArray(saved.pinnedMap))
-            ? saved.pinnedMap
-            : {},
+          scripts: Array.isArray(saved.scripts)
+            ? saved.scripts.filter(function (s) {
+                return Boolean(s && typeof s.code === 'string');
+              })
+            : [],
+          pinnedMap:
+            saved.pinnedMap && typeof saved.pinnedMap === 'object' && !Array.isArray(saved.pinnedMap)
+              ? saved.pinnedMap
+              : {},
         };
       }
-    } catch {
+    } catch (_e) {
       // use clean empty default
     }
 
-    let urlInput = '';
-    let codeInput = '';
-    let importing = false;
-    let updatingScriptId = '';
-    let updatingAll = false;
-    let activeTab = 'scripts'; // 'scripts' | 'import' | 'about'
+    var urlInput = '';
+    var codeInput = '';
+    var importing = false;
+    var updatingScriptId = '';
+    var updatingAll = false;
+    var testingScriptId = '';
+    var testResults = {}; // { [scriptId]: { ok, latencyMs, message, testedAt } }
+    var activeTab = 'scripts'; // 'scripts' | 'import' | 'about'
+    var lastObservedSong = null;
 
     // Compiled script runtime instances keyed by script.id
-    const runtimes = new Map();
+    var runtimes = new Map();
     // Bounded cache of full Song metadata from searchCandidates -> resolveCandidate
-    const candidateSongCache = new Map();
-    const MAX_CANDIDATE_SONG_CACHE = 200;
+    var candidateSongCache = new Map();
+    // Bounded LRU cache of cross-platform matched musicInfo (max 200)
+    var crossMatchCache = new Map();
 
     function rememberCandidateSong(candId, song) {
       if (!candId || !song) return;
-      if (candidateSongCache.size >= MAX_CANDIDATE_SONG_CACHE) {
-        const oldestKey = candidateSongCache.keys().next().value;
-        if (oldestKey) candidateSongCache.delete(oldestKey);
+      if (candidateSongCache.has(candId)) {
+        candidateSongCache.delete(candId);
+      } else if (candidateSongCache.size >= MAX_CANDIDATE_SONG_CACHE) {
+        var oldestKey = candidateSongCache.keys().next().value;
+        if (oldestKey !== undefined) candidateSongCache.delete(oldestKey);
       }
       candidateSongCache.set(candId, song);
+    }
+
+    function getCrossMatchCache(key) {
+      if (!key || !crossMatchCache.has(key)) return null;
+      var entry = crossMatchCache.get(key);
+      var ttl = entry && entry.miss ? CROSS_MATCH_MISS_TTL_MS : CROSS_MATCH_TTL_MS;
+      if (!entry || Date.now() - entry.ts > ttl) {
+        crossMatchCache.delete(key);
+        return null;
+      }
+      // Refresh LRU order
+      crossMatchCache.delete(key);
+      crossMatchCache.set(key, entry);
+      return entry;
+    }
+
+    function setCrossMatchCache(key, musicInfo) {
+      if (!key) return;
+      if (crossMatchCache.has(key)) {
+        crossMatchCache.delete(key);
+      } else if (crossMatchCache.size >= MAX_CROSS_MATCH_CACHE) {
+        var oldestKey = crossMatchCache.keys().next().value;
+        if (oldestKey !== undefined) crossMatchCache.delete(oldestKey);
+      }
+      crossMatchCache.set(key, {
+        musicInfo: musicInfo || null,
+        miss: !musicInfo,
+        ts: Date.now(),
+      });
     }
 
     async function saveState() {
@@ -59,12 +126,12 @@ module.exports = defineMelunePlugin({
     }
 
     function parseScriptHeader(code) {
-      const text = String(code || '');
-      const readTag = (tag) => {
-        const re = new RegExp(`^\\s*\\*?\\s*@${tag}\\s+(.+)$`, 'mi');
-        const m = re.exec(text);
+      var text = String(code || '');
+      function readTag(tag) {
+        var re = new RegExp('^\\s*(?:\\/\\/|\\*)?\\s*@' + tag + '\\s+(.+)$', 'mi');
+        var m = re.exec(text);
         return m ? m[1].trim() : '';
-      };
+      }
       return {
         name: readTag('name') || '未命名自定义音源脚本',
         description: readTag('description') || '用户自行导入的自定义音源脚本',
@@ -74,114 +141,770 @@ module.exports = defineMelunePlugin({
       };
     }
 
-    function makePureBufferPolyfill() {
-      function utf8ToBytes(str) {
-        const encoded = encodeURIComponent(String(str || ''));
-        const bytes = [];
-        for (let i = 0; i < encoded.length; i += 1) {
-          if (encoded[i] === '%') {
-            bytes.push(parseInt(encoded.slice(i + 1, i + 3), 16));
-            i += 2;
-          } else {
-            bytes.push(encoded.charCodeAt(i));
+    // ---- Pure-JS Buffer & Encoding Polyfill (ES2019 safe) ----
+    var BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    var BASE64_LOOKUP = (function () {
+      var arr = new Int16Array(128);
+      for (var i = 0; i < 128; i += 1) arr[i] = -1;
+      for (var j = 0; j < BASE64_CHARS.length; j += 1) {
+        arr[BASE64_CHARS.charCodeAt(j)] = j;
+      }
+      return arr;
+    })();
+
+    function utf8ToBytes(str) {
+      var encoded = encodeURIComponent(String(str || ''));
+      var bytes = [];
+      for (var i = 0; i < encoded.length; i += 1) {
+        if (encoded.charAt(i) === '%') {
+          bytes.push(parseInt(encoded.slice(i + 1, i + 3), 16));
+          i += 2;
+        } else {
+          bytes.push(encoded.charCodeAt(i));
+        }
+      }
+      return new Uint8Array(bytes);
+    }
+
+    function latin1ToBytes(str) {
+      var s = String(str || '');
+      var out = new Uint8Array(s.length);
+      for (var i = 0; i < s.length; i += 1) {
+        out[i] = s.charCodeAt(i) & 0xff;
+      }
+      return out;
+    }
+
+    function bytesToUtf8(bytes) {
+      var s = '';
+      for (var i = 0; i < bytes.length; i += 1) {
+        var h = bytes[i].toString(16);
+        s += '%' + (h.length < 2 ? '0' + h : h);
+      }
+      try {
+        return decodeURIComponent(s);
+      } catch (_e) {
+        var out = '';
+        for (var j = 0; j < bytes.length; j += 1) {
+          out += String.fromCharCode(bytes[j]);
+        }
+        return out;
+      }
+    }
+
+    function bytesToHex(bytes) {
+      var out = '';
+      for (var i = 0; i < bytes.length; i += 1) {
+        var h = bytes[i].toString(16);
+        out += h.length < 2 ? '0' + h : h;
+      }
+      return out;
+    }
+
+    function hexToBytes(hex) {
+      var clean = String(hex || '').replace(/[^0-9a-fA-F]/g, '');
+      var out = new Uint8Array(Math.floor(clean.length / 2));
+      for (var i = 0; i < out.length; i += 1) {
+        out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+      }
+      return out;
+    }
+
+    function bytesToBase64(bytes) {
+      var out = '';
+      var len = bytes.length;
+      for (var i = 0; i < len; i += 3) {
+        var b1 = bytes[i];
+        var b2 = i + 1 < len ? bytes[i + 1] : 0;
+        var b3 = i + 2 < len ? bytes[i + 2] : 0;
+        var trip = (b1 << 16) | (b2 << 8) | b3;
+        out += BASE64_CHARS.charAt((trip >> 18) & 0x3f);
+        out += BASE64_CHARS.charAt((trip >> 12) & 0x3f);
+        out += i + 1 < len ? BASE64_CHARS.charAt((trip >> 6) & 0x3f) : '=';
+        out += i + 2 < len ? BASE64_CHARS.charAt(trip & 0x3f) : '=';
+      }
+      return out;
+    }
+
+    function base64ToBytes(b64) {
+      var clean = String(b64 || '')
+        .replace(/[\r\n\s]+/g, '')
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
+      if (!clean) return new Uint8Array(0);
+      while (clean.length % 4 !== 0) clean += '=';
+      var out = [];
+      for (var i = 0; i < clean.length; i += 4) {
+        var c0 = clean.charCodeAt(i);
+        var c1 = clean.charCodeAt(i + 1);
+        var c2 = clean.charCodeAt(i + 2);
+        var c3 = clean.charCodeAt(i + 3);
+        var v0 = c0 < 128 ? BASE64_LOOKUP[c0] : -1;
+        var v1 = c1 < 128 ? BASE64_LOOKUP[c1] : -1;
+        var v2 = c2 === 61 ? -2 : c2 < 128 ? BASE64_LOOKUP[c2] : -1;
+        var v3 = c3 === 61 ? -2 : c3 < 128 ? BASE64_LOOKUP[c3] : -1;
+        if (v0 < 0 || v1 < 0) continue;
+        out.push((v0 << 2) | (v1 >> 4));
+        if (v2 >= 0) {
+          out.push(((v1 & 0x0f) << 4) | (v2 >> 2));
+          if (v3 >= 0) {
+            out.push(((v2 & 0x03) << 6) | v3);
           }
         }
-        return new Uint8Array(bytes);
+      }
+      return new Uint8Array(out);
+    }
+
+    function wrapBuffer(u8) {
+      var bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8 || 0);
+      try {
+        Object.defineProperty(bytes, 'toString', {
+          configurable: true,
+          writable: true,
+          enumerable: false,
+          value: function (format) {
+            var fmt = String(format || 'utf8').toLowerCase();
+            if (fmt === 'hex') return bytesToHex(bytes);
+            if (fmt === 'base64' || fmt === 'base64url') {
+              var b = bytesToBase64(bytes);
+              return fmt === 'base64url' ? b.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : b;
+            }
+            if (fmt === 'latin1' || fmt === 'binary') {
+              var s = '';
+              for (var i = 0; i < bytes.length; i += 1) s += String.fromCharCode(bytes[i]);
+              return s;
+            }
+            return bytesToUtf8(bytes);
+          },
+        });
+      } catch (_e) {
+        // ignore
+      }
+      return bytes;
+    }
+
+    function makePureBufferPolyfill() {
+      function from(input, encoding) {
+        if (input instanceof Uint8Array) return wrapBuffer(new Uint8Array(input));
+        if (input instanceof ArrayBuffer) return wrapBuffer(new Uint8Array(input));
+        if (Array.isArray(input)) return wrapBuffer(new Uint8Array(input));
+        var enc = String(encoding || 'utf8').toLowerCase();
+        if (enc === 'hex') return wrapBuffer(hexToBytes(input));
+        if (enc === 'base64' || enc === 'base64url') return wrapBuffer(base64ToBytes(input));
+        if (enc === 'latin1' || enc === 'binary') return wrapBuffer(latin1ToBytes(input));
+        return wrapBuffer(utf8ToBytes(String(input || '')));
       }
 
-      function bytesToUtf8(bytes) {
-        let s = '';
-        for (let i = 0; i < bytes.length; i += 1) {
-          s += `%${bytes[i].toString(16).padStart(2, '0')}`;
+      function bufToString(buf, format) {
+        if (typeof buf === 'string') {
+          var fmtStr = String(format || 'utf8').toLowerCase();
+          if (fmtStr === 'utf8' || fmtStr === 'utf-8') return buf;
+          buf = utf8ToBytes(buf);
         }
-        try {
-          return decodeURIComponent(s);
-        } catch {
-          return String.fromCharCode.apply(null, Array.from(bytes));
+        var bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf || 0);
+        var fmt = String(format || 'utf8').toLowerCase();
+        if (fmt === 'hex') return bytesToHex(bytes);
+        if (fmt === 'base64' || fmt === 'base64url') {
+          var b = bytesToBase64(bytes);
+          return fmt === 'base64url' ? b.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : b;
         }
+        if (fmt === 'latin1' || fmt === 'binary') {
+          var s = '';
+          for (var i = 0; i < bytes.length; i += 1) s += String.fromCharCode(bytes[i]);
+          return s;
+        }
+        return bytesToUtf8(bytes);
       }
 
-      function bytesToHex(bytes) {
-        let out = '';
-        for (let i = 0; i < bytes.length; i += 1) {
-          out += bytes[i].toString(16).padStart(2, '0');
+      function alloc(size, fill) {
+        var n = Math.max(0, Number(size) || 0);
+        var out = new Uint8Array(n);
+        if (typeof fill === 'number') {
+          out.fill(fill & 0xff);
         }
-        return out;
+        return wrapBuffer(out);
       }
 
-      function hexToBytes(hex) {
-        const clean = String(hex || '').replace(/[^0-9a-fA-F]/g, '');
-        const out = new Uint8Array(Math.floor(clean.length / 2));
-        for (let i = 0; i < out.length; i += 1) {
-          out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+      function concat(list) {
+        var arr = Array.isArray(list) ? list : [];
+        var total = 0;
+        var parts = [];
+        for (var i = 0; i < arr.length; i += 1) {
+          var p = arr[i] instanceof Uint8Array ? arr[i] : from(arr[i]);
+          parts.push(p);
+          total += p.length;
         }
-        return out;
-      }
-
-      function bytesToBase64(bytes) {
-        if (typeof btoa === 'function') {
-          let bin = '';
-          for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-          return btoa(bin);
+        var out = new Uint8Array(total);
+        var offset = 0;
+        for (var j = 0; j < parts.length; j += 1) {
+          out.set(parts[j], offset);
+          offset += parts[j].length;
         }
-        return '';
-      }
-
-      function base64ToBytes(b64) {
-        if (typeof atob === 'function') {
-          const bin = atob(String(b64 || '').trim());
-          const out = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
-          return out;
-        }
-        return new Uint8Array(0);
+        return wrapBuffer(out);
       }
 
       return {
-        from(input, encoding) {
-          if (input instanceof Uint8Array) return new Uint8Array(input);
-          if (Array.isArray(input)) return new Uint8Array(input);
-          const enc = String(encoding || 'utf8').toLowerCase();
-          if (enc === 'hex') return hexToBytes(input);
-          if (enc === 'base64') return base64ToBytes(input);
-          return utf8ToBytes(String(input || ''));
-        },
-        bufToString(buf, format) {
-          const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf || 0);
-          const fmt = String(format || 'utf8').toLowerCase();
-          if (fmt === 'hex') return bytesToHex(bytes);
-          if (fmt === 'base64') return bytesToBase64(bytes);
-          return bytesToUtf8(bytes);
+        from: from,
+        bufToString: bufToString,
+        alloc: alloc,
+        concat: concat,
+        isBuffer: function (v) {
+          return v instanceof Uint8Array;
         },
       };
     }
 
-    function encodeFormBody(obj) {
-      if (!obj || typeof obj !== 'object') return '';
-      return Object.keys(obj)
-        .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(String(obj[k] == null ? '' : obj[k]))}`)
-        .join('&');
+    // ---- Pure-JS Crypto Fallbacks (MD5, SHA-256, AES-128/192/256 ECB/CBC PKCS#7) ----
+    function pureMd5Bytes(bytes) {
+      var len = bytes.length;
+      var wordCount = (((len + 8) >> 6) + 1) * 16;
+      var x = new Array(wordCount);
+      for (var z = 0; z < wordCount; z += 1) x[z] = 0;
+      for (var i = 0; i < len; i += 1) {
+        x[i >> 2] |= (bytes[i] & 0xff) << ((i % 4) * 8);
+      }
+      x[len >> 2] |= 0x80 << ((len % 4) * 8);
+      var bitLen = len * 8;
+      x[wordCount - 2] = bitLen & 0xffffffff;
+      x[wordCount - 1] = Math.floor(bitLen / 4294967296);
+
+      function add(a, b) {
+        var lsw = (a & 0xffff) + (b & 0xffff);
+        var msw = (a >> 16) + (b >> 16) + (lsw >> 16);
+        return (msw << 16) | (lsw & 0xffff);
+      }
+      function rol(num, cnt) {
+        return (num << cnt) | (num >>> (32 - cnt));
+      }
+      function cmn(q, a, b, xk, s, t) {
+        return add(rol(add(add(a, q), add(xk || 0, t)), s), b);
+      }
+      function ff(a, b, c, d, xk, s, t) {
+        return cmn((b & c) | (~b & d), a, b, xk, s, t);
+      }
+      function gg(a, b, c, d, xk, s, t) {
+        return cmn((b & d) | (c & ~d), a, b, xk, s, t);
+      }
+      function hh(a, b, c, d, xk, s, t) {
+        return cmn(b ^ c ^ d, a, b, xk, s, t);
+      }
+      function ii(a, b, c, d, xk, s, t) {
+        return cmn(c ^ (b | ~d), a, b, xk, s, t);
+      }
+
+      var a = 1732584193;
+      var b = -271733879;
+      var c = -1732584194;
+      var d = 271733878;
+
+      for (var k = 0; k < wordCount; k += 16) {
+        var oa = a;
+        var ob = b;
+        var oc = c;
+        var od = d;
+        a = ff(a, b, c, d, x[k + 0], 7, -680876936);
+        d = ff(d, a, b, c, x[k + 1], 12, -389564586);
+        c = ff(c, d, a, b, x[k + 2], 17, 606105819);
+        b = ff(b, c, d, a, x[k + 3], 22, -1044525330);
+        a = ff(a, b, c, d, x[k + 4], 7, -176418897);
+        d = ff(d, a, b, c, x[k + 5], 12, 1200080426);
+        c = ff(c, d, a, b, x[k + 6], 17, -1473231341);
+        b = ff(b, c, d, a, x[k + 7], 22, -45705983);
+        a = ff(a, b, c, d, x[k + 8], 7, 1770035416);
+        d = ff(d, a, b, c, x[k + 9], 12, -1958414417);
+        c = ff(c, d, a, b, x[k + 10], 17, -42063);
+        b = ff(b, c, d, a, x[k + 11], 22, -1990404162);
+        a = ff(a, b, c, d, x[k + 12], 7, 1804603682);
+        d = ff(d, a, b, c, x[k + 13], 12, -40341101);
+        c = ff(c, d, a, b, x[k + 14], 17, -1502002290);
+        b = ff(b, c, d, a, x[k + 15], 22, 1236535329);
+
+        a = gg(a, b, c, d, x[k + 1], 5, -165796510);
+        d = gg(d, a, b, c, x[k + 6], 9, -1069501632);
+        c = gg(c, d, a, b, x[k + 11], 14, 643717713);
+        b = gg(b, c, d, a, x[k + 0], 20, -373897302);
+        a = gg(a, b, c, d, x[k + 5], 5, -701558691);
+        d = gg(d, a, b, c, x[k + 10], 9, 38016083);
+        c = gg(c, d, a, b, x[k + 15], 14, -660478335);
+        b = gg(b, c, d, a, x[k + 4], 20, -405537848);
+        a = gg(a, b, c, d, x[k + 9], 5, 568446438);
+        d = gg(d, a, b, c, x[k + 14], 9, -1019803690);
+        c = gg(c, d, a, b, x[k + 3], 14, -187363961);
+        b = gg(b, c, d, a, x[k + 8], 20, 1163531501);
+        a = gg(a, b, c, d, x[k + 13], 5, -1444681467);
+        d = gg(d, a, b, c, x[k + 2], 9, -51403784);
+        c = gg(c, d, a, b, x[k + 7], 14, 1735328473);
+        b = gg(b, c, d, a, x[k + 12], 20, -1926607734);
+
+        a = hh(a, b, c, d, x[k + 5], 4, -378558);
+        d = hh(d, a, b, c, x[k + 8], 11, -2022574463);
+        c = hh(c, d, a, b, x[k + 11], 16, 1839030562);
+        b = hh(b, c, d, a, x[k + 14], 23, -35309556);
+        a = hh(a, b, c, d, x[k + 1], 4, -1530992060);
+        d = hh(d, a, b, c, x[k + 4], 11, 1272893353);
+        c = hh(c, d, a, b, x[k + 7], 16, -155497632);
+        b = hh(b, c, d, a, x[k + 10], 23, -1094730640);
+        a = hh(a, b, c, d, x[k + 13], 4, 681279174);
+        d = hh(d, a, b, c, x[k + 0], 11, -358537222);
+        c = hh(c, d, a, b, x[k + 3], 16, -722521979);
+        b = hh(b, c, d, a, x[k + 6], 23, 76029189);
+        a = hh(a, b, c, d, x[k + 9], 4, -640364487);
+        d = hh(d, a, b, c, x[k + 12], 11, -421815835);
+        c = hh(c, d, a, b, x[k + 15], 16, 530742520);
+        b = hh(b, c, d, a, x[k + 2], 23, -995338651);
+
+        a = ii(a, b, c, d, x[k + 0], 6, -198630844);
+        d = ii(d, a, b, c, x[k + 7], 10, 1126891415);
+        c = ii(c, d, a, b, x[k + 14], 15, -1416354905);
+        b = ii(b, c, d, a, x[k + 5], 21, -57434055);
+        a = ii(a, b, c, d, x[k + 12], 6, 1700485571);
+        d = ii(d, a, b, c, x[k + 3], 10, -1894986606);
+        c = ii(c, d, a, b, x[k + 10], 15, -1051523);
+        b = ii(b, c, d, a, x[k + 1], 21, -2054922799);
+        a = ii(a, b, c, d, x[k + 8], 6, 1873313359);
+        d = ii(d, a, b, c, x[k + 15], 10, -30611744);
+        c = ii(c, d, a, b, x[k + 6], 15, -1560198380);
+        b = ii(b, c, d, a, x[k + 13], 21, 1309151649);
+        a = ii(a, b, c, d, x[k + 4], 6, -145523070);
+        d = ii(d, a, b, c, x[k + 11], 10, -1120210379);
+        c = ii(c, d, a, b, x[k + 2], 15, 718787259);
+        b = ii(b, c, d, a, x[k + 9], 21, -343485551);
+
+        a = add(a, oa);
+        b = add(b, ob);
+        c = add(c, oc);
+        d = add(d, od);
+      }
+
+      var words = [a, b, c, d];
+      var hex = '';
+      var chars = '0123456789abcdef';
+      for (var w = 0; w < 4; w += 1) {
+        for (var j = 0; j < 4; j += 1) {
+          var byteVal = (words[w] >>> (j * 8)) & 0xff;
+          hex += chars.charAt((byteVal >>> 4) & 0x0f) + chars.charAt(byteVal & 0x0f);
+        }
+      }
+      return hex;
     }
 
-    function createSandboxedLxRuntime(scriptRecord) {
-      const EVENT_NAMES = {
+    var SHA256_K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+
+    function pureSha256Bytes(bytes) {
+      var len = bytes.length;
+      var padLen = ((len + 9 + 63) >> 6) << 6;
+      var msg = new Uint8Array(padLen);
+      msg.set(bytes, 0);
+      msg[len] = 0x80;
+      var bitLenHi = Math.floor((len * 8) / 4294967296);
+      var bitLenLo = (len * 8) >>> 0;
+      msg[padLen - 8] = (bitLenHi >>> 24) & 0xff;
+      msg[padLen - 7] = (bitLenHi >>> 16) & 0xff;
+      msg[padLen - 6] = (bitLenHi >>> 8) & 0xff;
+      msg[padLen - 5] = bitLenHi & 0xff;
+      msg[padLen - 4] = (bitLenLo >>> 24) & 0xff;
+      msg[padLen - 3] = (bitLenLo >>> 16) & 0xff;
+      msg[padLen - 2] = (bitLenLo >>> 8) & 0xff;
+      msg[padLen - 1] = bitLenLo & 0xff;
+
+      var H0 = 0x6a09e667;
+      var H1 = 0xbb67ae85;
+      var H2 = 0x3c6ef372;
+      var H3 = 0xa54ff53a;
+      var H4 = 0x510e527f;
+      var H5 = 0x9b05688c;
+      var H6 = 0x1f83d9ab;
+      var H7 = 0x5be0cd19;
+      var W = new Int32Array(64);
+
+      function rotr(v, n) {
+        return (v >>> n) | (v << (32 - n));
+      }
+
+      for (var off = 0; off < padLen; off += 64) {
+        for (var i = 0; i < 16; i += 1) {
+          var p = off + i * 4;
+          W[i] = ((msg[p] << 24) | (msg[p + 1] << 16) | (msg[p + 2] << 8) | msg[p + 3]) | 0;
+        }
+        for (var j = 16; j < 64; j += 1) {
+          var s0 = rotr(W[j - 15], 7) ^ rotr(W[j - 15], 18) ^ (W[j - 15] >>> 3);
+          var s1 = rotr(W[j - 2], 17) ^ rotr(W[j - 2], 19) ^ (W[j - 2] >>> 10);
+          W[j] = (W[j - 16] + s0 + W[j - 7] + s1) | 0;
+        }
+        var a = H0;
+        var b = H1;
+        var c = H2;
+        var d = H3;
+        var e = H4;
+        var f = H5;
+        var g = H6;
+        var h = H7;
+        for (var t = 0; t < 64; t += 1) {
+          var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+          var ch = (e & f) ^ (~e & g);
+          var t1 = (h + S1 + ch + SHA256_K[t] + W[t]) | 0;
+          var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+          var maj = (a & b) ^ (a & c) ^ (b & c);
+          var t2 = (S0 + maj) | 0;
+          h = g;
+          g = f;
+          f = e;
+          e = (d + t1) | 0;
+          d = c;
+          c = b;
+          b = a;
+          a = (t1 + t2) | 0;
+        }
+        H0 = (H0 + a) | 0;
+        H1 = (H1 + b) | 0;
+        H2 = (H2 + c) | 0;
+        H3 = (H3 + d) | 0;
+        H4 = (H4 + e) | 0;
+        H5 = (H5 + f) | 0;
+        H6 = (H6 + g) | 0;
+        H7 = (H7 + h) | 0;
+      }
+
+      var hs = [H0, H1, H2, H3, H4, H5, H6, H7];
+      var out = '';
+      for (var u = 0; u < 8; u += 1) {
+        var chunk = (hs[u] >>> 0).toString(16);
+        while (chunk.length < 8) chunk = '0' + chunk;
+        out += chunk;
+      }
+      return out;
+    }
+
+    // Pure-JS FIPS-197 AES (128 / 192 / 256-bit) ECB & CBC with PKCS#7 padding
+    var AES_SBOX = new Uint8Array([
+      0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+      0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
+      0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+      0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
+      0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
+      0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+      0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
+      0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
+      0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+      0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
+      0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
+      0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+      0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
+      0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
+      0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+      0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
+    ]);
+    var AES_RCON = [0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36];
+
+    function aesXtime(a) {
+      return ((a << 1) ^ (a & 0x80 ? 0x1b : 0x00)) & 0xff;
+    }
+
+    function aesExpandKey(keyBytes) {
+      var nk = Math.floor(keyBytes.length / 4);
+      var nr = nk + 6;
+      var totalWords = 4 * (nr + 1);
+      var w = new Uint8Array(totalWords * 4);
+      w.set(keyBytes, 0);
+      for (var i = nk; i < totalWords; i += 1) {
+        var t0 = w[(i - 1) * 4];
+        var t1 = w[(i - 1) * 4 + 1];
+        var t2 = w[(i - 1) * 4 + 2];
+        var t3 = w[(i - 1) * 4 + 3];
+        if (i % nk === 0) {
+          var tmp = t0;
+          t0 = AES_SBOX[t1] ^ AES_RCON[i / nk];
+          t1 = AES_SBOX[t2];
+          t2 = AES_SBOX[t3];
+          t3 = AES_SBOX[tmp];
+        } else if (nk > 6 && i % nk === 4) {
+          t0 = AES_SBOX[t0];
+          t1 = AES_SBOX[t1];
+          t2 = AES_SBOX[t2];
+          t3 = AES_SBOX[t3];
+        }
+        var p = (i - nk) * 4;
+        w[i * 4] = w[p] ^ t0;
+        w[i * 4 + 1] = w[p + 1] ^ t1;
+        w[i * 4 + 2] = w[p + 2] ^ t2;
+        w[i * 4 + 3] = w[p + 3] ^ t3;
+      }
+      return { w: w, nr: nr };
+    }
+
+    function aesEncryptBlock(block16, exp) {
+      var s = new Uint8Array(16);
+      var w = exp.w;
+      var nr = exp.nr;
+      for (var i = 0; i < 16; i += 1) s[i] = block16[i] ^ w[i];
+
+      for (var round = 1; round <= nr; round += 1) {
+        // SubBytes
+        for (var j = 0; j < 16; j += 1) s[j] = AES_SBOX[s[j]];
+        // ShiftRows (column-major layout)
+        var t = s[1];
+        s[1] = s[5];
+        s[5] = s[9];
+        s[9] = s[13];
+        s[13] = t;
+        t = s[2];
+        s[2] = s[10];
+        s[10] = t;
+        t = s[6];
+        s[6] = s[14];
+        s[14] = t;
+        t = s[15];
+        s[15] = s[11];
+        s[11] = s[7];
+        s[7] = s[3];
+        s[3] = t;
+
+        if (round < nr) {
+          // MixColumns
+          for (var c = 0; c < 4; c += 1) {
+            var idx = c * 4;
+            var a0 = s[idx];
+            var a1 = s[idx + 1];
+            var a2 = s[idx + 2];
+            var a3 = s[idx + 3];
+            var xorAll = a0 ^ a1 ^ a2 ^ a3;
+            s[idx] = a0 ^ xorAll ^ aesXtime(a0 ^ a1);
+            s[idx + 1] = a1 ^ xorAll ^ aesXtime(a1 ^ a2);
+            s[idx + 2] = a2 ^ xorAll ^ aesXtime(a2 ^ a3);
+            s[idx + 3] = a3 ^ xorAll ^ aesXtime(a3 ^ a0);
+          }
+        }
+        // AddRoundKey
+        var rkOff = round * 16;
+        for (var k = 0; k < 16; k += 1) s[k] ^= w[rkOff + k];
+      }
+      return s;
+    }
+
+    function normalizeKeyLength(rawKeyBytes, targetLen) {
+      var out = new Uint8Array(targetLen);
+      out.set(rawKeyBytes.subarray(0, Math.min(rawKeyBytes.length, targetLen)), 0);
+      return out;
+    }
+
+    function pureAesEncrypt(plainBytes, modeStr, keyBytes, ivBytes) {
+      var isCbc = modeStr.indexOf('cbc') >= 0;
+      var keyLen = 16;
+      if (modeStr.indexOf('256') >= 0) keyLen = 32;
+      else if (modeStr.indexOf('192') >= 0) keyLen = 24;
+      else if (keyBytes.length === 32) keyLen = 32;
+      else if (keyBytes.length === 24) keyLen = 24;
+
+      var normKey = normalizeKeyLength(keyBytes, keyLen);
+      var exp = aesExpandKey(normKey);
+
+      // PKCS#7 padding
+      var pad = 16 - (plainBytes.length % 16);
+      var padded = new Uint8Array(plainBytes.length + pad);
+      padded.set(plainBytes, 0);
+      for (var p = plainBytes.length; p < padded.length; p += 1) {
+        padded[p] = pad;
+      }
+
+      var out = new Uint8Array(padded.length);
+      var prev = new Uint8Array(16);
+      if (isCbc && ivBytes && ivBytes.length > 0) {
+        prev.set(ivBytes.subarray(0, Math.min(16, ivBytes.length)), 0);
+      }
+
+      var block = new Uint8Array(16);
+      for (var off = 0; off < padded.length; off += 16) {
+        for (var b = 0; b < 16; b += 1) {
+          block[b] = isCbc ? padded[off + b] ^ prev[b] : padded[off + b];
+        }
+        var enc = aesEncryptBlock(block, exp);
+        out.set(enc, off);
+        if (isCbc) prev = enc;
+      }
+      return wrapBuffer(out);
+    }
+
+    function computeMd5Hex(input) {
+      if (input instanceof Uint8Array) {
+        return pureMd5Bytes(input);
+      }
+      var text = String(input === undefined || input === null ? '' : input);
+      if (ctx.crypto && typeof ctx.crypto.md5Hex === 'function') {
+        try {
+          return String(ctx.crypto.md5Hex(text)).toLowerCase();
+        } catch (_e) {
+          // fallback to pure JS
+        }
+      }
+      return pureMd5Bytes(utf8ToBytes(text));
+    }
+
+    function computeSha256Hex(input) {
+      if (input instanceof Uint8Array) {
+        return pureSha256Bytes(input);
+      }
+      var text = String(input === undefined || input === null ? '' : input);
+      if (ctx.crypto && typeof ctx.crypto.sha256Hex === 'function') {
+        try {
+          return String(ctx.crypto.sha256Hex(text)).toLowerCase();
+        } catch (_e) {
+          // fallback to pure JS
+        }
+      }
+      return pureSha256Bytes(utf8ToBytes(text));
+    }
+
+    function bytesEqual(a, b) {
+      if (!a || !b || a.length !== b.length) return false;
+      for (var i = 0; i < a.length; i += 1) {
+        if (a[i] !== b[i]) return false;
+      }
+      return true;
+    }
+
+    function encodeFormBody(obj) {
+      if (!obj) return '';
+      if (typeof obj === 'string') return obj;
+      if (typeof obj !== 'object') return String(obj);
+      var keys = Object.keys(obj);
+      var parts = [];
+      for (var i = 0; i < keys.length; i += 1) {
+        var k = keys[i];
+        var v = obj[k];
+        parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(v === undefined || v === null ? '' : v)));
+      }
+      return parts.join('&');
+    }
+
+    function hasHeader(headers, targetLower) {
+      var keys = Object.keys(headers || {});
+      for (var i = 0; i < keys.length; i += 1) {
+        if (keys[i].toLowerCase() === targetLower) return true;
+      }
+      return false;
+    }
+
+    function normalizeRequestHeaders(rawHeaders) {
+      var out = {};
+      if (rawHeaders && typeof rawHeaders === 'object') {
+        var keys = Object.keys(rawHeaders);
+        for (var i = 0; i < keys.length; i += 1) {
+          var k = keys[i];
+          var v = rawHeaders[k];
+          if (v === undefined || v === null) continue;
+          out[k] = String(v);
+        }
+      }
+      if (!hasHeader(out, 'user-agent')) {
+        out['User-Agent'] = DESKTOP_UA;
+      }
+      if (!hasHeader(out, 'accept')) {
+        out.Accept = '*/*';
+      }
+      return out;
+    }
+
+    function summarizeUrlForLog(rawUrl) {
+      var s = String(rawUrl || '').trim();
+      var m = /^https?:\/\/([^/?#]+)(\/[^?#]*)?/i.exec(s);
+      if (!m) return s.slice(0, 48);
+      var path = m[2] || '';
+      if (path.length > 36) path = path.slice(0, 36) + '…';
+      return m[1] + path;
+    }
+
+    function createSandboxedLxRuntime(scriptRecord, onAsyncInited) {
+      var EVENT_NAMES = {
         request: 'request',
         inited: 'inited',
         updateAlert: 'updateAlert',
       };
-      const handlers = {};
-      let initedInfo = {
+      var handlers = {};
+      var initedInfo = {
         openDevTools: false,
         status: false,
         sources: {},
       };
-      let lastError = '';
-      const bufferUtil = makePureBufferPolyfill();
+      var initedReceived = false;
+      var initedWaiters = [];
+      var lastError = '';
+      var lastRequestError = '';
+      var disposed = false;
+      var activeTimeouts = new Set();
+      var activeIntervals = new Set();
+      var bufferUtil = makePureBufferPolyfill();
 
-      const lx = {
-        EVENT_NAMES,
+      function flushInitedWaiters() {
+        var list = initedWaiters.slice();
+        initedWaiters = [];
+        for (var i = 0; i < list.length; i += 1) {
+          try {
+            list[i]();
+          } catch (_e) {
+            // ignore
+          }
+        }
+      }
+
+      function trackedSetTimeout(fn, delay) {
+        if (disposed) return 0;
+        var tid = setTimeout(function () {
+          activeTimeouts.delete(tid);
+          if (disposed) return;
+          try {
+            if (typeof fn === 'function') fn();
+          } catch (err) {
+            var msg = err && err.message ? err.message : String(err || 'Timer error');
+            safeLog('warn', '[LX:' + scriptRecord.name + '] timer error: ' + msg);
+          }
+        }, Math.max(0, Number(delay) || 0));
+        activeTimeouts.add(tid);
+        return tid;
+      }
+
+      function trackedClearTimeout(tid) {
+        activeTimeouts.delete(tid);
+        clearTimeout(tid);
+      }
+
+      function trackedSetInterval(fn, delay) {
+        if (disposed) return 0;
+        var safeDelay = Math.max(50, Number(delay) || 1000);
+        var tid = setInterval(function () {
+          if (disposed) {
+            clearInterval(tid);
+            activeIntervals.delete(tid);
+            return;
+          }
+          try {
+            if (typeof fn === 'function') fn();
+          } catch (err) {
+            var msg = err && err.message ? err.message : String(err || 'Interval error');
+            safeLog('warn', '[LX:' + scriptRecord.name + '] interval error: ' + msg);
+          }
+        }, safeDelay);
+        activeIntervals.add(tid);
+        return tid;
+      }
+
+      function trackedClearInterval(tid) {
+        activeIntervals.delete(tid);
+        clearInterval(tid);
+      }
+
+      var lx = {
+        EVENT_NAMES: EVENT_NAMES,
         version: '2.0.0',
-        env: 'desktop',
+        env: ctx.env && ctx.env.isDesktop ? 'desktop' : 'mobile',
         currentScriptInfo: {
           name: scriptRecord.name,
           description: scriptRecord.description,
@@ -190,173 +913,346 @@ module.exports = defineMelunePlugin({
           homepage: scriptRecord.homepage,
           rawScript: scriptRecord.code,
         },
-        on(eventName, handler) {
+        on: function (eventName, handler) {
           if (typeof handler === 'function') {
             handlers[String(eventName)] = handler;
+            if (String(eventName) === EVENT_NAMES.request && initedReceived) {
+              flushInitedWaiters();
+            }
           }
         },
-        send(eventName, data) {
-          if (eventName === EVENT_NAMES.inited && data && typeof data === 'object') {
+        send: function (eventName, data) {
+          if (String(eventName) === EVENT_NAMES.inited && data && typeof data === 'object') {
             initedInfo = {
               openDevTools: Boolean(data.openDevTools),
               status: data.status !== false,
-              sources: (data.sources && typeof data.sources === 'object') ? data.sources : {},
+              sources: data.sources && typeof data.sources === 'object' ? data.sources : {},
             };
+            initedReceived = true;
+            flushInitedWaiters();
+            if (!disposed && typeof onAsyncInited === 'function') {
+              try {
+                onAsyncInited();
+              } catch (_e) {
+                // ignore
+              }
+            }
           }
           return Promise.resolve();
         },
-        request(url, options, callback) {
-          const opts = (typeof options === 'function' ? {} : options) || {};
-          const cb = typeof options === 'function' ? options : callback;
-          const method = String(opts.method || 'GET').toUpperCase();
-          const headers = { ...(opts.headers || {}) };
-          let body;
-          if (opts.formUrlEncoded && typeof opts.formUrlEncoded === 'object') {
+        request: function (url, options, callback) {
+          var opts = (typeof options === 'function' ? {} : options) || {};
+          var cb = typeof options === 'function' ? options : callback;
+          var method = String(opts.method || 'GET').toUpperCase();
+          var headers = normalizeRequestHeaders(opts.headers);
+          var finalUrl = String(url || '').trim();
+
+          var queryObj =
+            opts.params && typeof opts.params === 'object'
+              ? opts.params
+              : opts.qs && typeof opts.qs === 'object'
+                ? opts.qs
+                : null;
+          if (queryObj) {
+            var qStr = encodeFormBody(queryObj);
+            if (qStr) {
+              finalUrl += (finalUrl.indexOf('?') >= 0 ? '&' : '?') + qStr;
+            }
+          }
+
+          var body;
+          if (opts.formUrlEncoded !== undefined && opts.formUrlEncoded !== null) {
             body = encodeFormBody(opts.formUrlEncoded);
-            if (!headers['Content-Type'] && !headers['content-type']) {
+            if (!hasHeader(headers, 'content-type')) {
               headers['Content-Type'] = 'application/x-www-form-urlencoded';
             }
-          } else if (opts.form && typeof opts.form === 'object') {
+          } else if (opts.form !== undefined && opts.form !== null) {
             body = encodeFormBody(opts.form);
-            if (!headers['Content-Type'] && !headers['content-type']) {
+            if (!hasHeader(headers, 'content-type')) {
               headers['Content-Type'] = 'application/x-www-form-urlencoded';
             }
-          } else if (opts.body !== undefined) {
-            if (typeof opts.body === 'object' && opts.body !== null) {
+          } else if (opts.json && typeof opts.json === 'object') {
+            body = JSON.stringify(opts.json);
+            if (!hasHeader(headers, 'content-type')) {
+              headers['Content-Type'] = 'application/json';
+            }
+          } else if (opts.body !== undefined && opts.body !== null) {
+            if (opts.body instanceof Uint8Array) {
+              body = bytesToUtf8(opts.body);
+            } else if (typeof opts.body === 'object') {
               body = JSON.stringify(opts.body);
-              if (!headers['Content-Type'] && !headers['content-type']) {
+              if (!hasHeader(headers, 'content-type')) {
                 headers['Content-Type'] = 'application/json';
               }
             } else {
               body = String(opts.body);
+              if (opts.json === true && !hasHeader(headers, 'content-type')) {
+                headers['Content-Type'] = 'application/json';
+              }
             }
           }
 
-          let cancelled = false;
-          const timeoutMs = Math.max(3000, Math.min(20000, Number(opts.timeout) || 10000));
-          ctx.http
+          var cancelled = false;
+          var timeoutMs = Math.max(3000, Math.min(25000, Number(opts.timeout) || 12000));
+          var urlSummary = summarizeUrlForLog(finalUrl);
+
+          var reqPromise = ctx.http
             .request({
-              method,
-              url: String(url || '').trim(),
-              headers,
-              body,
+              method: method,
+              url: finalUrl,
+              headers: headers,
+              body: body,
               connectTimeoutMs: Math.min(timeoutMs, 8000),
               readTimeoutMs: timeoutMs,
             })
-            .then((res) => {
-              if (cancelled || typeof cb !== 'function') return;
-              const rawBody = String((res && res.body) || '');
-              let parsedBody = rawBody;
-              const trimmed = rawBody.trim();
-              if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+            .then(function (res) {
+              if (cancelled || disposed) return null;
+              var rawBody = res && res.body !== undefined && res.body !== null ? String(res.body) : '';
+              var statusCode = Number((res && res.status) || 0);
+              var respHeaders = res && res.headers && typeof res.headers === 'object' ? res.headers : {};
+              var parsedBody = rawBody;
+              var trimmed = rawBody.trim();
+              if (
+                trimmed.length > 0 &&
+                ((trimmed.charAt(0) === '{' && trimmed.charAt(trimmed.length - 1) === '}') ||
+                  (trimmed.charAt(0) === '[' && trimmed.charAt(trimmed.length - 1) === ']'))
+              ) {
                 try {
                   parsedBody = JSON.parse(trimmed);
-                } catch {
+                } catch (_parseErr) {
                   parsedBody = rawBody;
                 }
               }
-              const respObj = {
-                statusCode: Number((res && res.status) || 200),
-                headers: (res && res.headers) || {},
+              if (statusCode >= 400 || statusCode === 0) {
+                lastRequestError = 'HTTP ' + (statusCode || '无响应') + ' @ ' + urlSummary;
+                safeLog('warn', '[LX:' + scriptRecord.name + '] request failed: ' + lastRequestError);
+              }
+              var respObj = {
+                statusCode: statusCode || 200,
+                status: statusCode || 200,
+                headers: respHeaders,
                 body: parsedBody,
                 raw: rawBody,
               };
-              cb(null, respObj, parsedBody);
+              if (typeof cb === 'function') {
+                try {
+                  cb(null, respObj, parsedBody);
+                } catch (cbErr) {
+                  var cbMsg = cbErr && cbErr.message ? cbErr.message : String(cbErr || 'callback error');
+                  lastRequestError = '回调异常: ' + cbMsg;
+                  safeLog('warn', '[LX:' + scriptRecord.name + '] callback error: ' + cbMsg);
+                }
+              }
+              return respObj;
             })
-            .catch((err) => {
-              if (cancelled || typeof cb !== 'function') return;
-              cb(err instanceof Error ? err : new Error(String(err || 'Network error')), null, null);
+            .catch(function (err) {
+              if (cancelled || disposed) return null;
+              var errObj = err instanceof Error ? err : new Error(String(err || 'Network error'));
+              var msg = errObj.message || 'Network error';
+              lastRequestError = msg + ' @ ' + urlSummary;
+              safeLog('warn', '[LX:' + scriptRecord.name + '] network error: ' + lastRequestError);
+              if (typeof cb === 'function') {
+                try {
+                  cb(errObj, null, null);
+                } catch (_cbErr) {
+                  // ignore
+                }
+                return null;
+              }
+              throw errObj;
             });
 
-          return () => {
+          if (typeof cb === 'function') {
+            return function cancel() {
+              cancelled = true;
+            };
+          }
+          reqPromise.cancel = function () {
             cancelled = true;
           };
+          return reqPromise;
         },
         utils: {
           buffer: bufferUtil,
           crypto: {
-            md5(str) {
-              if (ctx.crypto && typeof ctx.crypto.md5 === 'function') {
-                return ctx.crypto.md5(String(str || ''));
-              }
-              return '';
+            md5: function (str) {
+              return computeMd5Hex(str);
             },
-            randomBytes(size) {
-              const n = Math.max(0, Math.min(256, Number(size) || 16));
-              const out = new Uint8Array(n);
-              for (let i = 0; i < n; i += 1) {
+            sha256: function (str) {
+              return computeSha256Hex(str);
+            },
+            randomBytes: function (size) {
+              var n = Math.max(0, Math.min(256, Number(size) || 16));
+              var out = new Uint8Array(n);
+              for (var i = 0; i < n; i += 1) {
                 out[i] = Math.floor(Math.random() * 256);
               }
-              return out;
+              return wrapBuffer(out);
             },
-            aesEncrypt(buffer, mode, key, iv) {
-              if (ctx.crypto && typeof ctx.crypto.aesEncrypt === 'function') {
-                return ctx.crypto.aesEncrypt(buffer, mode, key, iv);
+            aesEncrypt: function (buffer, mode, key, iv) {
+              var modeStr = String(mode || 'aes-128-ecb').toLowerCase();
+              var plainBytes = buffer instanceof Uint8Array ? buffer : utf8ToBytes(String(buffer || ''));
+              var keyBytes = key instanceof Uint8Array ? key : utf8ToBytes(String(key || ''));
+              var ivBytes = iv instanceof Uint8Array ? iv : utf8ToBytes(String(iv || ''));
+
+              var isAes128Ecb =
+                modeStr.indexOf('ecb') >= 0 &&
+                modeStr.indexOf('192') < 0 &&
+                modeStr.indexOf('256') < 0 &&
+                keyBytes.length === 16;
+
+              if (isAes128Ecb && ctx.crypto && typeof ctx.crypto.aes128EcbHex === 'function') {
+                var plainStr = typeof buffer === 'string' ? buffer : bytesToUtf8(plainBytes);
+                var keyStr = typeof key === 'string' ? key : bytesToUtf8(keyBytes);
+                var canUseHost =
+                  (typeof buffer === 'string' || bytesEqual(utf8ToBytes(plainStr), plainBytes)) &&
+                  (typeof key === 'string' || bytesEqual(utf8ToBytes(keyStr), keyBytes));
+                if (canUseHost) {
+                  try {
+                    var hex = ctx.crypto.aes128EcbHex(plainStr, keyStr);
+                    if (hex) return bufferUtil.from(hex, 'hex');
+                  } catch (_e) {
+                    // fall back to pure JS AES below
+                  }
+                }
               }
-              return bufferUtil.from(buffer);
+
+              return pureAesEncrypt(plainBytes, modeStr, keyBytes, ivBytes);
             },
           },
           zlib: {
-            inflate(buf) {
+            inflate: function (buf) {
               return Promise.resolve(bufferUtil.from(buf));
             },
-            deflate(buf) {
+            deflate: function (buf) {
               return Promise.resolve(bufferUtil.from(buf));
             },
           },
         },
       };
 
+      function formatConsoleArgs(argsLike) {
+        var parts = [];
+        for (var i = 0; i < argsLike.length; i += 1) {
+          var item = argsLike[i];
+          if (item && typeof item === 'object') {
+            parts.push(safeJsonStringify(item));
+          } else {
+            parts.push(String(item));
+          }
+        }
+        return parts.join(' ');
+      }
+
       try {
-        const sandboxGlobal = {
-          lx,
+        var sandboxGlobal = {
+          lx: lx,
+          Buffer: bufferUtil,
           console: {
-            log: (...args) => ctx.log.info(`[LX:${scriptRecord.name}] ${args.map(String).join(' ')}`),
-            warn: (...args) => ctx.log.warn(`[LX:${scriptRecord.name}] ${args.map(String).join(' ')}`),
-            error: (...args) => ctx.log.error(`[LX:${scriptRecord.name}] ${args.map(String).join(' ')}`),
+            log: function () {
+              safeLog('info', '[LX:' + scriptRecord.name + '] ' + formatConsoleArgs(arguments));
+            },
+            info: function () {
+              safeLog('info', '[LX:' + scriptRecord.name + '] ' + formatConsoleArgs(arguments));
+            },
+            debug: function () {
+              safeLog('info', '[LX:' + scriptRecord.name + '] ' + formatConsoleArgs(arguments));
+            },
+            warn: function () {
+              safeLog('warn', '[LX:' + scriptRecord.name + '] ' + formatConsoleArgs(arguments));
+            },
+            error: function () {
+              safeLog('error', '[LX:' + scriptRecord.name + '] ' + formatConsoleArgs(arguments));
+            },
           },
-          setTimeout,
-          clearTimeout,
-          Promise,
-          JSON,
-          Math,
-          Date,
-          URL,
-          URLSearchParams,
-          encodeURIComponent,
-          decodeURIComponent,
-          Uint8Array,
-          Map,
-          Set,
-          RegExp,
-          Error,
-          Array,
-          Object,
-          String,
-          Number,
-          Boolean,
-          parseInt,
-          parseFloat,
-          isNaN,
-          isFinite,
+          setTimeout: trackedSetTimeout,
+          clearTimeout: trackedClearTimeout,
+          setInterval: trackedSetInterval,
+          clearInterval: trackedClearInterval,
+          Promise: Promise,
+          JSON: JSON,
+          Math: Math,
+          Date: Date,
+          URL: URL,
+          URLSearchParams: URLSearchParams,
+          encodeURIComponent: encodeURIComponent,
+          decodeURIComponent: decodeURIComponent,
+          encodeURI: encodeURI,
+          decodeURI: decodeURI,
+          escape: escape,
+          unescape: unescape,
+          Uint8Array: Uint8Array,
+          Int8Array: Int8Array,
+          Uint16Array: Uint16Array,
+          Int16Array: Int16Array,
+          Uint32Array: Uint32Array,
+          Int32Array: Int32Array,
+          ArrayBuffer: ArrayBuffer,
+          DataView: DataView,
+          Map: Map,
+          Set: Set,
+          WeakMap: WeakMap,
+          WeakSet: WeakSet,
+          RegExp: RegExp,
+          Error: Error,
+          TypeError: TypeError,
+          RangeError: RangeError,
+          SyntaxError: SyntaxError,
+          Array: Array,
+          Object: Object,
+          String: String,
+          Number: Number,
+          Boolean: Boolean,
+          Symbol: Symbol,
+          parseInt: parseInt,
+          parseFloat: parseFloat,
+          isNaN: isNaN,
+          isFinite: isFinite,
+          atob:
+            typeof atob === 'function'
+              ? atob
+              : function (s) {
+                  return bufferUtil.bufToString(base64ToBytes(s), 'latin1');
+                },
+          btoa:
+            typeof btoa === 'function'
+              ? btoa
+              : function (s) {
+                  return bytesToBase64(latin1ToBytes(s));
+                },
         };
-        if (typeof atob === 'function') sandboxGlobal.atob = atob;
-        if (typeof btoa === 'function') sandboxGlobal.btoa = btoa;
         sandboxGlobal.globalThis = sandboxGlobal;
         sandboxGlobal.window = sandboxGlobal;
         sandboxGlobal.self = sandboxGlobal;
 
-        const runner = new Function(
+        var runner = new Function(
           'lx',
           'globalThis',
           'window',
           'self',
-          `"use strict";\n${scriptRecord.code}`,
+          'console',
+          'Buffer',
+          'setTimeout',
+          'clearTimeout',
+          'setInterval',
+          'clearInterval',
+          '"use strict";\n' + scriptRecord.code,
         );
-        runner(lx, sandboxGlobal, sandboxGlobal, sandboxGlobal);
+        runner(
+          lx,
+          sandboxGlobal,
+          sandboxGlobal,
+          sandboxGlobal,
+          sandboxGlobal.console,
+          bufferUtil,
+          trackedSetTimeout,
+          trackedClearTimeout,
+          trackedSetInterval,
+          trackedClearInterval,
+        );
       } catch (err) {
-        lastError = (err && err.message) ? err.message : String(err || '脚本初始化异常');
-        ctx.log.warn(`LX script init failed (${scriptRecord.name}): ${lastError}`);
+        lastError = err && err.message ? err.message : String(err || '脚本初始化异常');
+        safeLog('warn', 'LX script init failed (' + scriptRecord.name + '): ' + lastError);
       }
 
       return {
@@ -364,57 +1260,147 @@ module.exports = defineMelunePlugin({
         get status() {
           return Boolean(!lastError && typeof handlers[EVENT_NAMES.request] === 'function');
         },
+        get initedReceived() {
+          return initedReceived;
+        },
         get sources() {
           return initedInfo.sources || {};
         },
         get error() {
           return lastError;
         },
-        async requestMusicUrl(source, lxQuality, musicInfo) {
-          const fn = handlers[EVENT_NAMES.request];
-          if (typeof fn !== 'function') return '';
-          const result = await fn({
-            source,
-            action: 'musicUrl',
-            info: {
-              type: lxQuality,
-              musicInfo,
-            },
+        get lastRequestError() {
+          return lastRequestError;
+        },
+        clearLastRequestError: function () {
+          lastRequestError = '';
+        },
+        waitForInited: function (timeoutMs) {
+          var waitMs = Math.max(100, Number(timeoutMs) || ASYNC_INIT_TIMEOUT_MS);
+          if (lastError || (initedReceived && typeof handlers[EVENT_NAMES.request] === 'function')) {
+            return Promise.resolve();
+          }
+          return new Promise(function (resolve) {
+            var done = false;
+            var timer = setTimeout(function () {
+              if (done) return;
+              done = true;
+              resolve();
+            }, waitMs);
+            initedWaiters.push(function () {
+              if (done) return;
+              // Allow a short microtask/tick in case lx.on('request') registers immediately after lx.send('inited')
+              setTimeout(function () {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                resolve();
+              }, 25);
+            });
           });
+        },
+        dispose: function () {
+          disposed = true;
+          activeTimeouts.forEach(function (tid) {
+            clearTimeout(tid);
+          });
+          activeTimeouts.clear();
+          activeIntervals.forEach(function (tid) {
+            clearInterval(tid);
+          });
+          activeIntervals.clear();
+          flushInitedWaiters();
+        },
+        requestMusicUrl: async function (source, lxQuality, musicInfo) {
+          if (!initedReceived && !lastError) {
+            await this.waitForInited(ASYNC_INIT_TIMEOUT_MS);
+          }
+          var fn = handlers[EVENT_NAMES.request];
+          if (typeof fn !== 'function') return '';
+          var result;
+          try {
+            result = await fn({
+              source: source,
+              action: 'musicUrl',
+              info: {
+                type: lxQuality,
+                musicInfo: musicInfo,
+              },
+            });
+          } catch (err) {
+            var msg = err && err.message ? err.message : String(err || '脚本返回异常');
+            lastRequestError = msg;
+            safeLog('warn', '[LX:' + scriptRecord.name + '] requestMusicUrl(' + source + '/' + lxQuality + ') failed: ' + msg);
+            return '';
+          }
           if (!result) return '';
           if (typeof result === 'object') {
-            // Reject DRM-encrypted QMC/MFLAC/MGG payloads carrying `ekey` so standard players
+            // Reject DRM-encrypted payloads carrying `ekey` so standard players
             // never attempt to play raw encrypted streams and can fall through to playable FLAC/320k.
-            const ekey = typeof result.ekey === 'string'
-              ? result.ekey.trim()
-              : typeof result.eKey === 'string'
-                ? result.eKey.trim()
-                : '';
+            var ekey =
+              typeof result.ekey === 'string'
+                ? result.ekey.trim()
+                : typeof result.eKey === 'string'
+                  ? result.eKey.trim()
+                  : '';
             if (ekey.length > 0 || result.encrypted === true || result.protectedStream === true) {
               return '';
             }
           }
-          const url = typeof result === 'string' ? result.trim() : String((result && result.url) || '').trim();
+          var url =
+            typeof result === 'string'
+              ? result.trim()
+              : String((result && result.url) || '').trim();
           if (!/^https?:\/\//i.test(url)) return '';
           if (/\.(?:mflac0?|mgg[01]?|mmp[34]|qmc(?:flac|ogg|[023])|kgm|kgg|vpr|ncm)(?:[?#]|$)/i.test(url)) {
             return '';
           }
+          lastRequestError = '';
           return url;
         },
       };
     }
 
-    function rebuildRuntimes() {
+    function disposeAllRuntimes() {
+      runtimes.forEach(function (rt) {
+        try {
+          if (rt && typeof rt.dispose === 'function') rt.dispose();
+        } catch (_e) {
+          // ignore
+        }
+      });
       runtimes.clear();
+    }
+
+    function rebuildRuntimes() {
+      disposeAllRuntimes();
       if (!state.disclaimerAccepted) return;
-      for (const sc of state.scripts) {
+      var refreshTimer = null;
+      function schedulePanelRefresh() {
+        if (refreshTimer) return;
+        refreshTimer = setTimeout(function () {
+          refreshTimer = null;
+          try {
+            ctx.ui.refreshPanel();
+          } catch (_e) {
+            // ignore
+          }
+        }, 60);
+      }
+      for (var i = 0; i < state.scripts.length; i += 1) {
+        var sc = state.scripts[i];
         if (!sc.enabled) continue;
-        runtimes.set(sc.id, createSandboxedLxRuntime(sc));
+        var rt = createSandboxedLxRuntime(sc, schedulePanelRefresh);
+        runtimes.set(sc.id, rt);
+        if (!rt.initedReceived && !rt.error) {
+          void rt.waitForInited(ASYNC_INIT_TIMEOUT_MS).then(schedulePanelRefresh);
+        }
       }
     }
 
     rebuildRuntimes();
 
+    // ---- Quality & Platform Metadata Mapping ----
     function mapQualityOrder(preferred) {
       if (preferred === 'high') return ['hires', 'flac24bit', 'master', 'atmos', 'flac', '320k', '128k'];
       if (preferred === 'flac') return ['flac', 'flac24bit', '320k', '128k'];
@@ -423,8 +1409,15 @@ module.exports = defineMelunePlugin({
     }
 
     function lxQualityToMelune(lxQ) {
-      const q = String(lxQ || '').toLowerCase();
-      if (q === 'flac24bit' || q === 'hires' || q === 'master' || q === 'atmos' || q === 'atmos_plus' || q === 'flac_24bit') {
+      var q = String(lxQ || '').toLowerCase();
+      if (
+        q === 'flac24bit' ||
+        q === 'hires' ||
+        q === 'master' ||
+        q === 'atmos' ||
+        q === 'atmos_plus' ||
+        q === 'flac_24bit'
+      ) {
         return 'high';
       }
       if (q === 'flac') return 'flac';
@@ -432,32 +1425,42 @@ module.exports = defineMelunePlugin({
       return '128';
     }
 
+    function formatInterval(durationSec) {
+      var secTotal = Math.max(0, Math.round(Number(durationSec) || 0));
+      if (!secTotal) return '';
+      var min = Math.floor(secTotal / 60);
+      var sec = secTotal % 60;
+      return String(min) + ':' + (sec < 10 ? '0' + sec : String(sec));
+    }
+
     function formatLxSinger(song) {
       if (song && Array.isArray(song.artists) && song.artists.length > 0) {
-        const joined = song.artists
-          .map((a) => String((a && a.name) || '').trim())
+        var joined = song.artists
+          .map(function (a) {
+            return String((a && a.name) || '').trim();
+          })
           .filter(Boolean)
           .join('、');
         if (joined) return joined;
       }
-      const raw = String((song && song.artist) || '').trim();
+      var raw = String((song && song.artist) || '').trim();
       if (!raw) return '';
       return raw.replace(/\s*[/／,，&]\s*/g, '、');
     }
 
     function buildLxTypes(song, sourceCode) {
-      const typesObj = {};
-      const typesArr = [];
+      var typesObj = {};
+      var typesArr = [];
       if (sourceCode === 'kg') {
-        const h128 = String((song && song.hash) || '').trim();
-        const h320 = String((song && song.hash320) || '').trim();
-        const hFlac = String((song && song.hashFlac) || '').trim();
-        const hHigh = String((song && song.hashHigh) || '').trim();
-        const addKgType = (key, hashVal) => {
+        var h128 = String((song && song.hash) || '').trim();
+        var h320 = String((song && song.hash320) || '').trim();
+        var hFlac = String((song && song.hashFlac) || '').trim();
+        var hHigh = String((song && song.hashHigh) || '').trim();
+        function addKgType(key, hashVal) {
           if (!hashVal) return;
           typesObj[key] = { size: '', hash: hashVal };
           typesArr.push({ type: key, size: '', hash: hashVal });
-        };
+        }
         addKgType('128k', h128);
         addKgType('320k', h320);
         addKgType('flac', hFlac);
@@ -468,94 +1471,1090 @@ module.exports = defineMelunePlugin({
         }
         return { _types: typesObj, types: typesArr };
       }
-      const stdQualities = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'master'];
-      for (let i = 0; i < stdQualities.length; i += 1) {
-        const key = stdQualities[i];
+      var stdQualities = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'master'];
+      for (var i = 0; i < stdQualities.length; i += 1) {
+        var key = stdQualities[i];
         typesObj[key] = { size: '' };
         typesArr.push({ type: key, size: '' });
       }
       return { _types: typesObj, types: typesArr };
     }
 
+    function extractPlatformIdentifiers(song) {
+      var rawId = String((song && song.id) || '').trim();
+      var sourceTrackId = String((song && song.sourceTrackId) || '').trim();
+      var sourcePlatform = String((song && song.sourcePlatform) || '').trim().toLowerCase();
+      var extra = song && song.extra && typeof song.extra === 'object' ? song.extra : {};
+      var hash = String((song && song.hash) || '').trim();
+      var found = {};
+
+      // KuGou (kg)
+      if (
+        hash ||
+        rawId.indexOf('kg_') === 0 ||
+        rawId.indexOf('omni:kugou:') === 0 ||
+        sourceTrackId.indexOf('kugou:') === 0 ||
+        sourcePlatform === 'kugou' ||
+        sourcePlatform === 'kg'
+      ) {
+        var kgHash =
+          hash ||
+          String(extra.kugouHash || extra.hash || '').trim() ||
+          sourceTrackId.replace(/^kugou:/i, '').trim() ||
+          rawId.replace(/^(?:omni:kugou:|kg_)/i, '').trim();
+        if (kgHash) {
+          found.kg = { hash: kgHash };
+        }
+      }
+
+      // NetEase (wy)
+      if (
+        rawId.indexOf('ncm_') === 0 ||
+        rawId.indexOf('wy_') === 0 ||
+        rawId.indexOf('omni:netease:') === 0 ||
+        sourceTrackId.indexOf('netease:') === 0 ||
+        sourcePlatform === 'netease' ||
+        sourcePlatform === 'wy' ||
+        sourcePlatform === 'ncm' ||
+        extra.neteaseId ||
+        extra.ncmId
+      ) {
+        var wyCandidate = String(
+          extra.neteaseId ||
+            extra.ncmId ||
+            (sourceTrackId.indexOf('netease:') === 0 ? sourceTrackId.slice('netease:'.length) : '') ||
+            (rawId.indexOf('omni:netease:') === 0 ? rawId.slice('omni:netease:'.length) : '') ||
+            (rawId.indexOf('ncm_') === 0 ? rawId.slice(4) : '') ||
+            (rawId.indexOf('wy_') === 0 ? rawId.slice(3) : '') ||
+            sourceTrackId ||
+            rawId,
+        ).trim();
+        var wyDigits = /(\d{4,})/.exec(wyCandidate);
+        var wyId = wyDigits ? wyDigits[1] : wyCandidate.replace(/^(?:omni:netease:|netease:|ncm_|wy_)/i, '');
+        if (wyId) {
+          found.wy = { id: wyId };
+        }
+      }
+
+      // QQ Music (tx)
+      if (
+        rawId.indexOf('qqm_') === 0 ||
+        rawId.indexOf('tx_') === 0 ||
+        rawId.indexOf('omni:qq:') === 0 ||
+        sourceTrackId.indexOf('qq:') === 0 ||
+        sourcePlatform === 'qq' ||
+        sourcePlatform === 'tx' ||
+        sourcePlatform === 'qqmusic' ||
+        extra.qqMid ||
+        extra.songmid
+      ) {
+        var qqMid = String(
+          extra.qqMid ||
+            extra.songmid ||
+            (sourceTrackId.indexOf('qq:') === 0 ? sourceTrackId.slice('qq:'.length) : '') ||
+            (rawId.indexOf('omni:qq:') === 0 ? rawId.slice('omni:qq:'.length) : '') ||
+            (rawId.indexOf('qqm_') === 0 ? rawId.slice(4) : '') ||
+            (rawId.indexOf('tx_') === 0 ? rawId.slice(3) : '') ||
+            sourceTrackId ||
+            rawId,
+        ).trim();
+        var mediaMid = String(extra.mediaMid || extra.strMediaMid || qqMid).trim();
+        var qqSongId = String(extra.qqSongId || extra.songId || (song && song.mixSongId) || qqMid).trim();
+        if (qqMid) {
+          found.tx = {
+            songmid: qqMid,
+            strMediaMid: mediaMid || qqMid,
+            songId: qqSongId || qqMid,
+            albumMid: String(extra.albumMid || '').trim(),
+          };
+        }
+      }
+
+      // KuWo (kw)
+      if (
+        rawId.indexOf('kw_') === 0 ||
+        rawId.indexOf('omni:kuwo:') === 0 ||
+        sourceTrackId.indexOf('kuwo:') === 0 ||
+        sourcePlatform === 'kuwo' ||
+        sourcePlatform === 'kw' ||
+        extra.kuwoRid ||
+        extra.rid
+      ) {
+        var kwRid = String(
+          extra.kuwoRid ||
+            extra.rid ||
+            (sourceTrackId.indexOf('kuwo:') === 0 ? sourceTrackId.slice('kuwo:'.length) : '') ||
+            (rawId.indexOf('omni:kuwo:') === 0 ? rawId.slice('omni:kuwo:'.length) : '') ||
+            (rawId.indexOf('kw_') === 0 ? rawId.slice(3) : '') ||
+            sourceTrackId ||
+            rawId,
+        )
+          .replace(/^MUSIC_/i, '')
+          .trim();
+        if (kwRid) {
+          found.kw = { rid: kwRid };
+        }
+      }
+
+      // Migu (mg)
+      if (
+        rawId.indexOf('mg_') === 0 ||
+        rawId.indexOf('omni:migu:') === 0 ||
+        sourceTrackId.indexOf('migu:') === 0 ||
+        sourcePlatform === 'migu' ||
+        sourcePlatform === 'mg' ||
+        extra.miguCopyrightId ||
+        extra.copyrightId
+      ) {
+        var mgCid = String(
+          extra.miguCopyrightId ||
+            extra.copyrightId ||
+            (sourceTrackId.indexOf('migu:') === 0 ? sourceTrackId.slice('migu:'.length) : '') ||
+            (rawId.indexOf('omni:migu:') === 0 ? rawId.slice('omni:migu:'.length) : '') ||
+            (rawId.indexOf('mg_') === 0 ? rawId.slice(3) : '') ||
+            sourceTrackId ||
+            rawId,
+        ).trim();
+        if (mgCid) {
+          found.mg = {
+            copyrightId: mgCid,
+            songId: String(extra.miguSongId || extra.songId || mgCid).trim(),
+          };
+        }
+      }
+
+      // Qishui (qs)
+      if (rawId.indexOf('qishui_') === 0 || sourcePlatform === 'qishui' || sourcePlatform === 'qs') {
+        var qsId = rawId.replace(/^qishui_/i, '').trim() || sourceTrackId;
+        if (qsId) {
+          found.qs = { id: qsId };
+        }
+      }
+
+      return found;
+    }
+
     function buildLxMusicInfo(song, sourceCode) {
-      const rawId = String((song && song.id) || '').trim();
-      const cleanId = rawId.replace(/^(?:ncm|qqm|qishui|kw|mg)_/i, '');
-      const hash = String((song && song.hash) || '').trim();
-      const durationSec = Math.max(0, Math.round(Number((song && song.duration) || 0)));
-      const min = Math.floor(durationSec / 60);
-      const sec = String(durationSec % 60).padStart(2, '0');
-      const primaryId = sourceCode === 'kg' && hash ? hash : cleanId || hash;
-      const builtTypes = buildLxTypes(song, sourceCode);
-      const mixSongId = song && song.mixSongId ? String(song.mixSongId) : '';
-      return {
+      var ids = extractPlatformIdentifiers(song);
+      var rawId = String((song && song.id) || '').trim();
+      var cleanFallback = rawId.replace(/^(?:omni:[a-z]+:|ncm_|wy_|qqm_|tx_|qishui_|kw_|mg_|kg_)/i, '');
+      var hash = String((song && song.hash) || (ids.kg && ids.kg.hash) || '').trim();
+      var durationSec = Math.max(0, Math.round(Number((song && song.duration) || 0)));
+      var builtTypes = buildLxTypes(song, sourceCode);
+      var mixSongId = song && song.mixSongId ? String(song.mixSongId) : '';
+
+      var primaryId = cleanFallback || hash;
+      var songmid = primaryId;
+      var strMediaMid = primaryId;
+      var songId = mixSongId || primaryId;
+      var copyrightId = '';
+      var albumMid = '';
+
+      if (sourceCode === 'kg') {
+        primaryId = hash || cleanFallback;
+        songmid = primaryId;
+        strMediaMid = primaryId;
+        songId = mixSongId || primaryId;
+      } else if (sourceCode === 'wy' && ids.wy) {
+        primaryId = ids.wy.id;
+        songmid = ids.wy.id;
+        strMediaMid = ids.wy.id;
+        songId = ids.wy.id;
+      } else if (sourceCode === 'tx' && ids.tx) {
+        primaryId = ids.tx.songmid;
+        songmid = ids.tx.songmid;
+        strMediaMid = ids.tx.strMediaMid || ids.tx.songmid;
+        songId = ids.tx.songId || ids.tx.songmid;
+        albumMid = ids.tx.albumMid || '';
+      } else if (sourceCode === 'kw' && ids.kw) {
+        primaryId = ids.kw.rid;
+        songmid = ids.kw.rid;
+        strMediaMid = ids.kw.rid;
+        songId = ids.kw.rid;
+      } else if (sourceCode === 'mg' && ids.mg) {
+        primaryId = ids.mg.copyrightId;
+        songmid = ids.mg.copyrightId;
+        strMediaMid = ids.mg.copyrightId;
+        songId = ids.mg.songId || ids.mg.copyrightId;
+        copyrightId = ids.mg.copyrightId;
+      }
+
+      var info = {
         id: primaryId,
-        songmid: primaryId,
-        strMediaMid: primaryId,
-        songId: mixSongId || primaryId,
-        hash: hash || undefined,
+        songmid: songmid,
+        strMediaMid: strMediaMid,
+        mediaMid: strMediaMid,
+        songId: songId,
+        hash: sourceCode === 'kg' ? hash || primaryId : hash || undefined,
         name: String((song && song.title) || '').trim(),
         singer: formatLxSinger(song),
         albumName: String((song && song.album) || '').trim(),
         albumId: song && song.albumId ? String(song.albumId) : '',
-        interval: durationSec > 0 ? `${min}:${sec}` : '',
+        interval: formatInterval(durationSec),
         source: sourceCode,
         _types: builtTypes._types,
         types: builtTypes.types,
       };
+      if (sourceCode === 'kw') {
+        info.rid = primaryId;
+      }
+      if (sourceCode === 'tx' && albumMid) {
+        info.albumMid = albumMid;
+      }
+      if (sourceCode === 'mg' && copyrightId) {
+        info.copyrightId = copyrightId;
+      }
+      return info;
+    }
+
+    function getDeclaredMusicUrlSources(declaredSources) {
+      var keys = Object.keys(declaredSources || {});
+      return keys.filter(function (k) {
+        var cfg = declaredSources[k];
+        return !cfg || !Array.isArray(cfg.actions) || cfg.actions.indexOf('musicUrl') >= 0;
+      });
     }
 
     function resolveCandidateSourcesForSong(song, declaredSources) {
-      const declared = Object.keys(declaredSources || {}).filter((k) => {
-        const cfg = declaredSources[k];
-        return !cfg || !Array.isArray(cfg.actions) || cfg.actions.includes('musicUrl');
-      });
+      var declared = getDeclaredMusicUrlSources(declaredSources);
       if (!declared.length) return [];
-      const rawId = String((song && song.id) || '');
-      const preferred = [];
-      if (song && song.hash && declared.includes('kg')) preferred.push('kg');
-      if (rawId.startsWith('ncm_') && declared.includes('wy')) preferred.push('wy');
-      if (rawId.startsWith('qqm_') && declared.includes('tx')) preferred.push('tx');
-      if (rawId.startsWith('qishui_') && declared.includes('qs')) preferred.push('qs');
+      var ids = extractPlatformIdentifiers(song);
+      var preferred = [];
+      var order = ['kg', 'wy', 'tx', 'kw', 'mg', 'qs'];
+      for (var i = 0; i < order.length; i += 1) {
+        var code = order[i];
+        if (ids[code] && declared.indexOf(code) >= 0) {
+          preferred.push(code);
+        }
+      }
       return preferred;
     }
 
-    async function resolveViaRuntime(rt, song, preferredQuality) {
-      if (!rt || !rt.status) return null;
-      const candidateSources = resolveCandidateSourcesForSong(song, rt.sources);
-      if (!candidateSources.length) return null;
-      const desiredOrder = mapQualityOrder(preferredQuality);
-      for (const srcCode of candidateSources) {
-        const cfg = rt.sources[srcCode] || {};
-        const supported = Array.isArray(cfg.qualitys) && cfg.qualitys.length ? cfg.qualitys : ['128k', '320k', 'flac'];
-        const tryQualities = desiredOrder.filter((q) => supported.includes(q));
-        const finalQualities = tryQualities.length ? tryQualities : [supported[0]];
-        const musicInfo = buildLxMusicInfo(song, srcCode);
-        for (const lxQ of finalQualities) {
-          try {
-            const url = await rt.requestMusicUrl(srcCode, lxQ, musicInfo);
-            if (url) {
-              return {
-                url,
-                quality: lxQualityToMelune(lxQ),
-                sourceTag: `自定义源 · ${rt.record.name}`,
-                sourcePlatform: srcCode === 'wy' ? 'netease' : `lx-${srcCode}`,
-                externalId: srcCode === 'wy' ? String(musicInfo.songmid || '') : undefined,
-              };
+    // ---- Cross-Platform Public Search Matching (LRU max 200) ----
+    var UNWANTED_STRICT_KEYWORDS = [
+      '伴奏',
+      '纯音乐',
+      'instrumental',
+      'karaoke',
+      'ktv',
+      '翻唱',
+      'cover',
+      'dj',
+      'remix',
+      '加速版',
+      '变速',
+      '慢摇',
+      '铃声',
+      '片段',
+      '试听',
+      '戏腔',
+      '唢呐',
+      '吉他版',
+      '钢琴版',
+    ];
+
+    function decodeHtmlEntities(str) {
+      return String(str || '')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'")
+        .trim();
+    }
+
+    function stripBrackets(s) {
+      return String(s || '')
+        .replace(/\([^)]*\)|\[[^\]]*\]|（[^）]*）|【[^】]*】/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function normalizeText(s) {
+      return String(s || '')
+        .toLowerCase()
+        .replace(/[\s\-_'"`.,·•!！?？/\\()\[\]（）【】《》~～:：;；]+/g, '')
+        .trim();
+    }
+
+    function splitArtists(artistStr) {
+      return String(artistStr || '')
+        .split(/\s*(?:[/／,，、&+]|feat\.?|ft\.?)\s*/i)
+        .map(function (a) {
+          return normalizeText(a);
+        })
+        .filter(Boolean);
+    }
+
+    function getPrimaryArtistName(song) {
+      if (song && Array.isArray(song.artists) && song.artists.length > 0) {
+        var first = String((song.artists[0] && song.artists[0].name) || '').trim();
+        if (first) return first;
+      }
+      var raw = String((song && song.artist) || '').trim();
+      if (!raw) return '';
+      var parts = raw.split(/\s*(?:[/／,，、&]|feat\.?|ft\.?)\s*/i);
+      return String(parts[0] || raw).trim();
+    }
+
+    function bigramDice(a, b) {
+      if (!a || !b) return 0;
+      if (a === b) return 1;
+      if (a.length < 2 || b.length < 2) {
+        return a.indexOf(b) >= 0 || b.indexOf(a) >= 0 ? 0.65 : 0;
+      }
+      var counts = {};
+      for (var i = 0; i < a.length - 1; i += 1) {
+        var bg = a.slice(i, i + 2);
+        counts[bg] = (counts[bg] || 0) + 1;
+      }
+      var overlap = 0;
+      for (var j = 0; j < b.length - 1; j += 1) {
+        var bg2 = b.slice(j, j + 2);
+        if (counts[bg2] > 0) {
+          counts[bg2] -= 1;
+          overlap += 1;
+        }
+      }
+      return (2 * overlap) / (a.length - 1 + (b.length - 1));
+    }
+
+    function containsKeywordWord(lowerText, kw) {
+      if (!lowerText) return false;
+      if (/^[a-z]+$/.test(kw)) {
+        var re = new RegExp('(^|[^a-z])' + kw + '([^a-z]|$)', 'i');
+        return re.test(lowerText);
+      }
+      return lowerText.indexOf(kw) >= 0;
+    }
+
+    function scoreSearchCandidate(targetSong, cand) {
+      if (!targetSong || !cand || !cand.title) return -1;
+      var targetRawTitle = String(targetSong.title || '').trim();
+      var targetRawAlbum = String(targetSong.album || '').trim();
+      var targetCombinedLower = (targetRawTitle + ' ' + targetRawAlbum).toLowerCase();
+      var candTitleLower = String(cand.title || '').toLowerCase();
+      var candArtistLower = String(cand.artist || '').toLowerCase();
+      var candCombinedLower = candTitleLower + ' ' + candArtistLower;
+
+      // Reject 伴奏 / 翻唱 / DJ / Remix / 铃声 etc. unless target explicitly asks for them
+      for (var k = 0; k < UNWANTED_STRICT_KEYWORDS.length; k += 1) {
+        var kw = UNWANTED_STRICT_KEYWORDS[k];
+        if (!containsKeywordWord(targetCombinedLower, kw) && containsKeywordWord(candCombinedLower, kw)) {
+          return -1;
+        }
+      }
+
+      var targetNormFull = normalizeText(targetRawTitle);
+      var targetNormClean = normalizeText(stripBrackets(targetRawTitle)) || targetNormFull;
+      var candNormFull = normalizeText(cand.title);
+      var candNormClean = normalizeText(stripBrackets(cand.title)) || candNormFull;
+      if (!targetNormFull || !candNormFull) return -1;
+
+      var score = 0;
+
+      // 1. Title similarity (0..60)
+      var titlePts = 0;
+      if (targetNormFull === candNormFull) {
+        titlePts = 60;
+      } else if (targetNormClean === candNormClean) {
+        titlePts = 52;
+      } else if (
+        (candNormClean.indexOf(targetNormClean) >= 0 || targetNormClean.indexOf(candNormClean) >= 0) &&
+        Math.min(targetNormClean.length, candNormClean.length) / Math.max(targetNormClean.length, candNormClean.length) >= 0.45
+      ) {
+        titlePts = 38;
+      } else {
+        titlePts = Math.round(bigramDice(targetNormClean, candNormClean) * 40);
+      }
+      if (titlePts < 18) return -1;
+      score += titlePts;
+
+      // Penalize live version when studio version is requested
+      var targetWantsLive =
+        containsKeywordWord(targetCombinedLower, 'live') || targetCombinedLower.indexOf('现场') >= 0;
+      var candIsLive =
+        containsKeywordWord(candTitleLower, 'live') || candTitleLower.indexOf('现场') >= 0;
+      if (!targetWantsLive && candIsLive) {
+        score -= 18;
+      }
+
+      // 2. Artist similarity (0..30)
+      var targetArtists = splitArtists(formatLxSinger(targetSong));
+      var candArtists = splitArtists(cand.artist);
+      if (targetArtists.length > 0 && candArtists.length > 0) {
+        var matchedArtist = false;
+        var exactArtist = false;
+        for (var i = 0; i < targetArtists.length; i += 1) {
+          for (var j = 0; j < candArtists.length; j += 1) {
+            if (targetArtists[i] === candArtists[j]) {
+              exactArtist = true;
+              matchedArtist = true;
+              break;
             }
-          } catch {
-            // try next quality/source
+            if (
+              targetArtists[i].length >= 2 &&
+              candArtists[j].length >= 2 &&
+              (targetArtists[i].indexOf(candArtists[j]) >= 0 || candArtists[j].indexOf(targetArtists[i]) >= 0)
+            ) {
+              matchedArtist = true;
+            }
           }
+          if (exactArtist) break;
+        }
+        if (exactArtist) {
+          score += 30;
+        } else if (matchedArtist) {
+          score += 22;
+        } else {
+          score -= 26;
+        }
+      }
+
+      // 3. Duration similarity (-25..+15)
+      var targetDur = Math.round(Number(targetSong.duration) || 0);
+      var candDur = Math.round(Number(cand.duration) || 0);
+      if (targetDur > 0 && candDur > 0) {
+        var diff = Math.abs(targetDur - candDur);
+        if (diff > 60) return -1;
+        if (diff <= 3) score += 15;
+        else if (diff <= 8) score += 10;
+        else if (diff <= 15) score += 3;
+        else if (diff > 30) score -= 22;
+      }
+
+      return score;
+    }
+
+    function parseDurationToSeconds(val) {
+      if (typeof val === 'number' && isFinite(val)) {
+        return val > 10000 ? Math.round(val / 1000) : Math.round(val);
+      }
+      var s = String(val || '').trim();
+      if (!s) return 0;
+      if (/^\d+$/.test(s)) {
+        var n = parseInt(s, 10);
+        return n > 10000 ? Math.round(n / 1000) : n;
+      }
+      var m = /^(\d+):(\d{1,2})$/.exec(s);
+      if (m) return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+      return 0;
+    }
+
+    function buildSearchKeyword(song) {
+      var rawTitle = String((song && song.title) || '').trim();
+      var cleanTitle = stripBrackets(rawTitle) || rawTitle;
+      var primaryArtist = getPrimaryArtistName(song);
+      if (primaryArtist && cleanTitle.toLowerCase().indexOf(primaryArtist.toLowerCase()) < 0) {
+        return cleanTitle + ' ' + primaryArtist;
+      }
+      return cleanTitle;
+    }
+
+    async function searchKuwoCatalog(keyword) {
+      var url =
+        'http://search.kuwo.cn/r.s?client=kt&all=' +
+        encodeURIComponent(keyword) +
+        '&pn=0&rn=10&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1';
+      var res = await ctx.http.request({
+        method: 'GET',
+        url: url,
+        headers: {
+          'User-Agent': DESKTOP_UA,
+          Referer: 'http://www.kuwo.cn/',
+        },
+        connectTimeoutMs: 4000,
+        readTimeoutMs: 6500,
+      });
+      if (!res || res.status < 200 || res.status >= 400 || !res.body) return [];
+      var parsed = null;
+      try {
+        parsed = JSON.parse(String(res.body).replace(/'/g, '"'));
+      } catch (_e) {
+        try {
+          parsed = JSON.parse(String(res.body));
+        } catch (_e2) {
+          return [];
+        }
+      }
+      var list = parsed && Array.isArray(parsed.abslist) ? parsed.abslist : [];
+      var out = [];
+      for (var i = 0; i < list.length; i += 1) {
+        var it = list[i];
+        if (!it) continue;
+        var rid = String(it.MUSICRID || it.DC_TARGETID || '').replace(/^MUSIC_/i, '').trim();
+        if (!rid) continue;
+        var title = decodeHtmlEntities(it.SONGNAME || it.NAME || '');
+        var artist = decodeHtmlEntities(String(it.ARTIST || '').replace(/&/g, '、'));
+        var album = decodeHtmlEntities(it.ALBUM || '');
+        var dur = parseDurationToSeconds(it.DURATION);
+        var built = buildLxTypes(null, 'kw');
+        out.push({
+          title: title,
+          artist: artist,
+          album: album,
+          duration: dur,
+          musicInfo: {
+            id: rid,
+            rid: rid,
+            songmid: rid,
+            strMediaMid: rid,
+            mediaMid: rid,
+            songId: rid,
+            name: title,
+            singer: artist,
+            albumName: album,
+            albumId: String(it.ALBUMID || ''),
+            interval: formatInterval(dur),
+            source: 'kw',
+            _types: built._types,
+            types: built.types,
+          },
+        });
+      }
+      return out;
+    }
+
+    async function searchQqCatalog(keyword) {
+      var list = [];
+      try {
+        var payload = {
+          comm: { ct: '19', cv: '1859', uin: '0' },
+          req: {
+            method: 'DoSearchForQQMusicDesktop',
+            module: 'music.search.SearchCgiService',
+            param: {
+              grp: 1,
+              num_per_page: 10,
+              page_num: 1,
+              query: keyword,
+              search_type: 0,
+            },
+          },
+        };
+        var res = await ctx.http.request({
+          method: 'POST',
+          url: 'https://u.y.qq.com/cgi-bin/musicu.fcg',
+          headers: {
+            'Content-Type': 'application/json',
+            Referer: 'https://y.qq.com/',
+            Origin: 'https://y.qq.com',
+            'User-Agent': DESKTOP_UA,
+          },
+          body: JSON.stringify(payload),
+          connectTimeoutMs: 4000,
+          readTimeoutMs: 6500,
+        });
+        if (res && res.status >= 200 && res.status < 400 && res.body) {
+          var data = JSON.parse(res.body);
+          var rawList =
+            data &&
+            data.req &&
+            data.req.data &&
+            data.req.data.body &&
+            data.req.data.body.song &&
+            Array.isArray(data.req.data.body.song.list)
+              ? data.req.data.body.song.list
+              : [];
+          list = rawList;
+        }
+      } catch (_e) {
+        // try fallback endpoint
+      }
+
+      if (!list.length) {
+        try {
+          var fbRes = await ctx.http.request({
+            method: 'GET',
+            url:
+              'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=' +
+              encodeURIComponent(keyword) +
+              '&p=1&n=10&format=json&cr=1&new_json=1',
+            headers: {
+              Referer: 'https://y.qq.com/',
+              'User-Agent': DESKTOP_UA,
+            },
+            connectTimeoutMs: 4000,
+            readTimeoutMs: 6500,
+          });
+          if (fbRes && fbRes.status >= 200 && fbRes.status < 400 && fbRes.body) {
+            var fbData = JSON.parse(fbRes.body);
+            if (fbData && fbData.data && fbData.data.song && Array.isArray(fbData.data.song.list)) {
+              list = fbData.data.song.list;
+            }
+          }
+        } catch (_e2) {
+          return [];
+        }
+      }
+
+      var out = [];
+      for (var i = 0; i < list.length; i += 1) {
+        var it = list[i];
+        if (!it) continue;
+        var mid = String(it.mid || it.songmid || '').trim();
+        if (!mid) continue;
+        var mediaMid = String((it.file && it.file.media_mid) || it.strMediaMid || mid).trim();
+        var songId = String(it.id || it.songid || mid).trim();
+        var title = decodeHtmlEntities(it.name || it.title || it.songname || '');
+        var singers = Array.isArray(it.singer)
+          ? it.singer
+              .map(function (s) {
+                return String((s && s.name) || '').trim();
+              })
+              .filter(Boolean)
+              .join('、')
+          : '';
+        var album = decodeHtmlEntities((it.album && it.album.name) || it.albumname || '');
+        var albumMid = String((it.album && it.album.mid) || it.albummid || '').trim();
+        var dur = parseDurationToSeconds(it.interval);
+        var built = buildLxTypes(null, 'tx');
+        out.push({
+          title: title,
+          artist: singers,
+          album: album,
+          duration: dur,
+          musicInfo: {
+            id: mid,
+            songmid: mid,
+            strMediaMid: mediaMid || mid,
+            mediaMid: mediaMid || mid,
+            songId: songId,
+            albumMid: albumMid,
+            name: title,
+            singer: singers,
+            albumName: album,
+            albumId: String((it.album && it.album.id) || ''),
+            interval: formatInterval(dur),
+            source: 'tx',
+            _types: built._types,
+            types: built.types,
+          },
+        });
+      }
+      return out;
+    }
+
+    async function searchNeteaseCatalog(keyword) {
+      var list = [];
+      try {
+        var res = await ctx.http.request({
+          method: 'POST',
+          url: 'https://music.163.com/api/cloudsearch/pc',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Referer: 'https://music.163.com/',
+            'User-Agent': DESKTOP_UA,
+          },
+          body: 's=' + encodeURIComponent(keyword) + '&type=1&offset=0&limit=10&total=true',
+          connectTimeoutMs: 4000,
+          readTimeoutMs: 6500,
+        });
+        if (res && res.status >= 200 && res.status < 400 && res.body) {
+          var data = JSON.parse(res.body);
+          if (data && data.result && Array.isArray(data.result.songs)) {
+            list = data.result.songs;
+          }
+        }
+      } catch (_e) {
+        // fallback below
+      }
+
+      if (!list.length) {
+        try {
+          var fbRes = await ctx.http.request({
+            method: 'GET',
+            url:
+              'https://music.163.com/api/search/get/web?s=' +
+              encodeURIComponent(keyword) +
+              '&type=1&offset=0&limit=10',
+            headers: {
+              Referer: 'https://music.163.com/',
+              'User-Agent': DESKTOP_UA,
+            },
+            connectTimeoutMs: 4000,
+            readTimeoutMs: 6500,
+          });
+          if (fbRes && fbRes.status >= 200 && fbRes.status < 400 && fbRes.body) {
+            var fbData = JSON.parse(fbRes.body);
+            if (fbData && fbData.result && Array.isArray(fbData.result.songs)) {
+              list = fbData.result.songs;
+            }
+          }
+        } catch (_e2) {
+          return [];
+        }
+      }
+
+      var out = [];
+      for (var i = 0; i < list.length; i += 1) {
+        var it = list[i];
+        if (!it || !it.id) continue;
+        var wyId = String(it.id).trim();
+        var title = decodeHtmlEntities(it.name || '');
+        var arArr = Array.isArray(it.ar) ? it.ar : Array.isArray(it.artists) ? it.artists : [];
+        var singer = arArr
+          .map(function (a) {
+            return String((a && a.name) || '').trim();
+          })
+          .filter(Boolean)
+          .join('、');
+        var al = it.al || it.album || {};
+        var album = decodeHtmlEntities(al.name || '');
+        var dur = parseDurationToSeconds(it.dt || it.duration || 0);
+        var built = buildLxTypes(null, 'wy');
+        out.push({
+          title: title,
+          artist: singer,
+          album: album,
+          duration: dur,
+          musicInfo: {
+            id: wyId,
+            songmid: wyId,
+            strMediaMid: wyId,
+            mediaMid: wyId,
+            songId: wyId,
+            name: title,
+            singer: singer,
+            albumName: album,
+            albumId: al.id ? String(al.id) : '',
+            interval: formatInterval(dur),
+            source: 'wy',
+            _types: built._types,
+            types: built.types,
+          },
+        });
+      }
+      return out;
+    }
+
+    async function searchKugouCatalog(keyword) {
+      // Use host ctx.kugou.searchSongs when kugou.api permission is granted
+      var hasKugouPerm =
+        Array.isArray(ctx.permissions) && ctx.permissions.indexOf('kugou.api') >= 0;
+      if (hasKugouPerm && ctx.kugou && typeof ctx.kugou.searchSongs === 'function') {
+        try {
+          var hostRes = await ctx.kugou.searchSongs(keyword, 1, 10);
+          var hostSongs = hostRes && Array.isArray(hostRes.songs) ? hostRes.songs : [];
+          if (hostSongs.length > 0) {
+            return hostSongs
+              .filter(function (s) {
+                return Boolean(s && s.hash);
+              })
+              .map(function (s) {
+                return {
+                  title: String(s.title || '').trim(),
+                  artist: formatLxSinger(s),
+                  album: String(s.album || '').trim(),
+                  duration: parseDurationToSeconds(s.duration),
+                  musicInfo: buildLxMusicInfo(s, 'kg'),
+                };
+              });
+          }
+        } catch (_e) {
+          // fall back to public HTTP search
+        }
+      }
+
+      var list = [];
+      try {
+        var res = await ctx.http.request({
+          method: 'GET',
+          url:
+            'https://songsearch.kugou.com/song_search_v2?keyword=' +
+            encodeURIComponent(keyword) +
+            '&page=1&pagesize=10&platform=WebFilter&iscorrection=1',
+          headers: {
+            Referer: 'https://www.kugou.com/',
+            'User-Agent': DESKTOP_UA,
+          },
+          connectTimeoutMs: 4000,
+          readTimeoutMs: 6500,
+        });
+        if (res && res.status >= 200 && res.status < 400 && res.body) {
+          var data = JSON.parse(res.body);
+          if (data && data.data && Array.isArray(data.data.lists)) {
+            list = data.data.lists;
+          }
+        }
+      } catch (_e2) {
+        // try mobilecdn fallback
+      }
+
+      if (!list.length) {
+        try {
+          var fb = await ctx.http.request({
+            method: 'GET',
+            url:
+              'http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=' +
+              encodeURIComponent(keyword) +
+              '&page=1&pagesize=10',
+            headers: {
+              'User-Agent': DESKTOP_UA,
+            },
+            connectTimeoutMs: 4000,
+            readTimeoutMs: 6500,
+          });
+          if (fb && fb.status >= 200 && fb.status < 400 && fb.body) {
+            var fbData = JSON.parse(fb.body);
+            if (fbData && fbData.data && Array.isArray(fbData.data.info)) {
+              list = fbData.data.info;
+            }
+          }
+        } catch (_e3) {
+          return [];
+        }
+      }
+
+      var out = [];
+      for (var i = 0; i < list.length; i += 1) {
+        var it = list[i];
+        if (!it) continue;
+        var h128 = String(it.FileHash || it.hash || '').trim();
+        if (!h128) continue;
+        var h320 = String(it.HQFileHash || it['320hash'] || '').trim();
+        var hFlac = String(it.SQFileHash || it.sqhash || '').trim();
+        var hHigh = String(it.ResFileHash || it.SuperFileHash || '').trim();
+        var title = decodeHtmlEntities(it.SongName || it.songname || '');
+        var singer = decodeHtmlEntities(it.SingerName || it.singername || '').replace(/\s*[/／,，&]\s*/g, '、');
+        var album = decodeHtmlEntities(it.AlbumName || it.album_name || '');
+        var dur = parseDurationToSeconds(it.Duration || it.duration || 0);
+        var fakeSong = {
+          id: 'kg_' + h128,
+          hash: h128,
+          hash320: h320,
+          hashFlac: hFlac,
+          hashHigh: hHigh,
+          mixSongId: it.MixSongID || it.audio_id || '',
+          albumId: String(it.AlbumID || it.album_id || ''),
+          title: title,
+          artist: singer,
+          album: album,
+          duration: dur,
+        };
+        out.push({
+          title: title,
+          artist: singer,
+          album: album,
+          duration: dur,
+          musicInfo: buildLxMusicInfo(fakeSong, 'kg'),
+        });
+      }
+      return out;
+    }
+
+    async function searchMiguCatalog(keyword) {
+      var res = await ctx.http.request({
+        method: 'GET',
+        url:
+          'https://pd.musicapp.migu.cn/MIGUM3.0/v1.0/content/search_all.do?text=' +
+          encodeURIComponent(keyword) +
+          '&pageNo=1&pageSize=10&searchSwitch=%7B%22song%22%3A1%7D',
+        headers: {
+          Referer: 'https://music.migu.cn/',
+          channel: '0146921',
+          'User-Agent': DESKTOP_UA,
+        },
+        connectTimeoutMs: 4000,
+        readTimeoutMs: 6500,
+      });
+      if (!res || res.status < 200 || res.status >= 400 || !res.body) return [];
+      var data = null;
+      try {
+        data = JSON.parse(res.body);
+      } catch (_e) {
+        return [];
+      }
+      var list =
+        data && data.songResultData && Array.isArray(data.songResultData.result)
+          ? data.songResultData.result
+          : [];
+      var out = [];
+      for (var i = 0; i < list.length; i += 1) {
+        var it = list[i];
+        if (!it) continue;
+        var cid = String(it.copyrightId || it.id || '').trim();
+        if (!cid) continue;
+        var title = decodeHtmlEntities(it.name || '');
+        var singer = Array.isArray(it.singers)
+          ? it.singers
+              .map(function (s) {
+                return String((s && s.name) || '').trim();
+              })
+              .filter(Boolean)
+              .join('、')
+          : '';
+        var alb = Array.isArray(it.albums) && it.albums[0] ? it.albums[0] : {};
+        var album = decodeHtmlEntities(alb.name || '');
+        var dur = parseDurationToSeconds(it.duration || 0);
+        var built = buildLxTypes(null, 'mg');
+        out.push({
+          title: title,
+          artist: singer,
+          album: album,
+          duration: dur,
+          musicInfo: {
+            id: cid,
+            copyrightId: cid,
+            songmid: cid,
+            strMediaMid: cid,
+            mediaMid: cid,
+            songId: String(it.id || cid),
+            name: title,
+            singer: singer,
+            albumName: album,
+            albumId: alb.id ? String(alb.id) : '',
+            interval: formatInterval(dur),
+            source: 'mg',
+            _types: built._types,
+            types: built.types,
+          },
+        });
+      }
+      return out;
+    }
+
+    async function searchPlatformCatalog(srcCode, keyword) {
+      try {
+        if (srcCode === 'kw') return await searchKuwoCatalog(keyword);
+        if (srcCode === 'tx') return await searchQqCatalog(keyword);
+        if (srcCode === 'wy') return await searchNeteaseCatalog(keyword);
+        if (srcCode === 'kg') return await searchKugouCatalog(keyword);
+        if (srcCode === 'mg') return await searchMiguCatalog(keyword);
+      } catch (err) {
+        safeLog(
+          'warn',
+          '[LX:cross-search:' + srcCode + '] ' + (err && err.message ? err.message : String(err || 'search failed')),
+        );
+      }
+      return [];
+    }
+
+    async function findCrossPlatformMusicInfo(srcCode, song) {
+      var title = String((song && song.title) || '').trim();
+      if (!title) return null;
+      var artistNorm = normalizeText(getPrimaryArtistName(song));
+      var durBucket = Math.round((Number((song && song.duration) || 0) || 0) / 5);
+      var cacheKey = srcCode + '|' + normalizeText(title) + '|' + artistNorm + '|' + durBucket;
+
+      var cached = getCrossMatchCache(cacheKey);
+      if (cached) {
+        return cached.musicInfo;
+      }
+
+      var keyword = buildSearchKeyword(song);
+      var candidates = await searchPlatformCatalog(srcCode, keyword);
+      var best = null;
+      var bestScore = -1;
+      var minScore = artistNorm ? 48 : 40;
+
+      for (var i = 0; i < candidates.length; i += 1) {
+        var sc = scoreSearchCandidate(song, candidates[i]);
+        if (sc >= minScore && sc > bestScore) {
+          bestScore = sc;
+          best = candidates[i];
+        }
+      }
+
+      var matchedInfo = best ? best.musicInfo : null;
+      setCrossMatchCache(cacheKey, matchedInfo);
+      return matchedInfo;
+    }
+
+    async function tryResolveWithMusicInfo(rt, srcCode, musicInfo, preferredQuality) {
+      var desiredOrder = mapQualityOrder(preferredQuality);
+      var cfg = (rt.sources && rt.sources[srcCode]) || {};
+      var supported =
+        Array.isArray(cfg.qualitys) && cfg.qualitys.length ? cfg.qualitys : ['128k', '320k', 'flac'];
+      var tryQualities = desiredOrder.filter(function (q) {
+        return supported.indexOf(q) >= 0;
+      });
+      var finalQualities = tryQualities.length ? tryQualities : [supported[0]];
+      for (var i = 0; i < finalQualities.length; i += 1) {
+        var lxQ = finalQualities[i];
+        try {
+          var url = await rt.requestMusicUrl(srcCode, lxQ, musicInfo);
+          if (url) {
+            return {
+              url: url,
+              quality: lxQualityToMelune(lxQ),
+              sourceTag: '自定义源 · ' + rt.record.name,
+              sourcePlatform: srcCode === 'wy' ? 'netease' : 'lx-' + srcCode,
+              externalId: String(musicInfo.songmid || musicInfo.id || ''),
+            };
+          }
+        } catch (_e) {
+          // try next quality
         }
       }
       return null;
     }
 
-    async function importScriptCode(rawCode, sourceUrl = '') {
+    async function resolveViaRuntime(rt, song, preferredQuality) {
+      if (!rt) return null;
+      if (!rt.initedReceived && !rt.error) {
+        await rt.waitForInited(ASYNC_INIT_TIMEOUT_MS);
+      }
+      if (!rt.status) return null;
+
+      // 1. Direct native platform ID match
+      var directSources = resolveCandidateSourcesForSong(song, rt.sources);
+      var triedIds = {};
+      for (var i = 0; i < directSources.length; i += 1) {
+        var srcCode = directSources[i];
+        var directInfo = buildLxMusicInfo(song, srcCode);
+        triedIds[srcCode + ':' + String(directInfo.songmid || directInfo.id || '')] = true;
+        var directHit = await tryResolveWithMusicInfo(rt, srcCode, directInfo, preferredQuality);
+        if (directHit && directHit.url) {
+          return directHit;
+        }
+      }
+
+      // 2. Cross-platform search matching across the script's declared supported platforms
+      if (!song || !String(song.title || '').trim()) return null;
+      var declared = getDeclaredMusicUrlSources(rt.sources);
+      var effectiveDeclared = declared.length ? declared : SEARCHABLE_PLATFORMS;
+      var crossPlatforms = [];
+      for (var j = 0; j < SEARCHABLE_PLATFORMS.length; j += 1) {
+        var p = SEARCHABLE_PLATFORMS[j];
+        if (effectiveDeclared.indexOf(p) >= 0 && directSources.indexOf(p) < 0) {
+          crossPlatforms.push(p);
+        }
+      }
+      // Also allow re-matching direct platform if direct hash/id failed and search yields a different ID
+      for (var k = 0; k < directSources.length; k += 1) {
+        var dp = directSources[k];
+        if (SEARCHABLE_PLATFORMS.indexOf(dp) >= 0 && crossPlatforms.indexOf(dp) < 0) {
+          crossPlatforms.push(dp);
+        }
+      }
+
+      for (var m = 0; m < crossPlatforms.length; m += 1) {
+        var targetSrc = crossPlatforms[m];
+        var matchedInfo = await findCrossPlatformMusicInfo(targetSrc, song);
+        if (!matchedInfo) continue;
+        var matchKey = targetSrc + ':' + String(matchedInfo.songmid || matchedInfo.id || '');
+        if (triedIds[matchKey]) continue;
+        triedIds[matchKey] = true;
+        var crossHit = await tryResolveWithMusicInfo(rt, targetSrc, matchedInfo, preferredQuality);
+        if (crossHit && crossHit.url) {
+          return crossHit;
+        }
+      }
+
+      return null;
+    }
+
+    // ---- Script Import / Update / Self-Test ----
+    async function importScriptCode(rawCode, sourceUrl) {
+      var srcUrl = sourceUrl === undefined ? '' : sourceUrl;
       if (!state.disclaimerAccepted) {
         ctx.ui.toast('请先阅读并确认空壳适配器免责声明');
         return false;
       }
-      const code = String(rawCode || '').replace(/^\uFEFF/, '').trim();
+      var code = String(rawCode || '').replace(/^\uFEFF/, '').trim();
       if (!code) {
         ctx.ui.toast('请先粘贴或选择自定义音源脚本源码');
         return false;
@@ -564,40 +2563,45 @@ module.exports = defineMelunePlugin({
         ctx.ui.toast('脚本体积超过 2MB 安全上限，请精简后再导入');
         return false;
       }
-      const meta = parseScriptHeader(code);
-      const id = `lx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-      const record = {
-        id,
+      var meta = parseScriptHeader(code);
+      var id = 'lx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+      var record = {
+        id: id,
         name: meta.name,
         version: meta.version,
         author: meta.author,
         description: meta.description,
         homepage: meta.homepage,
-        sourceUrl: String(sourceUrl || '').trim(),
-        code,
+        sourceUrl: String(srcUrl || '').trim(),
+        code: code,
         enabled: true,
         addedAt: Date.now(),
       };
-      const probe = createSandboxedLxRuntime(record);
-      if (probe.error) {
-        ctx.ui.toast(`脚本初始化失败：${probe.error}`, 3600);
-        return false;
+      var probe = createSandboxedLxRuntime(record);
+      try {
+        await probe.waitForInited(ASYNC_INIT_TIMEOUT_MS);
+        if (probe.error) {
+          ctx.ui.toast('脚本初始化失败：' + probe.error, 3600);
+          return false;
+        }
+        if (!probe.status) {
+          ctx.ui.toast('脚本未注册 lx.on("request") 音源解析器，请确认是有效的 LX v2 音源脚本', 3600);
+          return false;
+        }
+        var srcList = Object.keys(probe.sources || {}).join('/') || '通用';
+        state.scripts = [record].concat(state.scripts).slice(0, MAX_SCRIPTS);
+        await saveState();
+        rebuildRuntimes();
+        activeTab = 'scripts';
+        codeInput = '';
+        urlInput = '';
+        ctx.ui.haptic('success');
+        ctx.ui.toast('已导入「' + record.name + '」v' + record.version + '（支持平台：' + srcList + '）', 3200);
+        ctx.ui.refreshPanel();
+        return true;
+      } finally {
+        probe.dispose();
       }
-      if (!probe.status) {
-        ctx.ui.toast('脚本未注册 lx.on("request") 音源解析器，请确认是有效的 LX v2 音源脚本', 3600);
-        return false;
-      }
-      state.scripts = [record, ...state.scripts].slice(0, MAX_SCRIPTS);
-      await saveState();
-      rebuildRuntimes();
-      activeTab = 'scripts';
-      codeInput = '';
-      urlInput = '';
-      const srcList = Object.keys(probe.sources || {}).join('/') || '未知';
-      ctx.ui.haptic('success');
-      ctx.ui.toast(`已导入「${record.name}」v${record.version}（支持平台：${srcList}）`, 3200);
-      ctx.ui.refreshPanel();
-      return true;
     }
 
     async function importScriptFromUrl(rawUrl) {
@@ -605,7 +2609,7 @@ module.exports = defineMelunePlugin({
         ctx.ui.toast('请先阅读并确认空壳适配器免责声明');
         return;
       }
-      const url = String(rawUrl || '').trim();
+      var url = String(rawUrl || '').trim();
       if (!/^https?:\/\/[^\s]+$/i.test(url)) {
         ctx.ui.toast('请输入有效的 http(s):// 脚本直链');
         return;
@@ -613,9 +2617,9 @@ module.exports = defineMelunePlugin({
       importing = true;
       ctx.ui.refreshPanel();
       try {
-        const res = await ctx.http.request({
+        var res = await ctx.http.request({
           method: 'GET',
-          url,
+          url: url,
           headers: {
             'User-Agent': 'MELUNE-CustomSourceAdapter/1.1',
             Accept: '*/*',
@@ -623,14 +2627,14 @@ module.exports = defineMelunePlugin({
           connectTimeoutMs: 12000,
           readTimeoutMs: 25000,
         });
-        const status = Number((res && res.status) || 0);
-        const body = String((res && res.body) || '');
+        var status = Number((res && res.status) || 0);
+        var body = String((res && res.body) || '');
         if (status >= 400 || !body.trim()) {
-          throw new Error(`HTTP ${status || '网络错误'}`);
+          throw new Error('HTTP ' + (status || '网络错误'));
         }
         await importScriptCode(body, url);
       } catch (err) {
-        ctx.ui.toast(`拉取脚本失败：${(err && err.message) || '请检查链接是否可访问'}`, 3500);
+        ctx.ui.toast('拉取脚本失败：' + ((err && err.message) || '请检查链接是否可访问'), 3500);
       } finally {
         importing = false;
         ctx.ui.refreshPanel();
@@ -642,51 +2646,57 @@ module.exports = defineMelunePlugin({
     }
 
     function appendCacheBuster(rawUrl) {
-      const clean = String(rawUrl || '').trim();
-      const sep = clean.indexOf('?') >= 0 ? '&' : '?';
-      return `${clean}${sep}_melune_t=${Date.now()}`;
+      var clean = String(rawUrl || '').trim();
+      var sep = clean.indexOf('?') >= 0 ? '&' : '?';
+      return clean + sep + '_melune_t=' + Date.now();
     }
 
     function buildPinTrackKey(song) {
-      const hash = String((song && song.hash) || '').trim().toLowerCase();
-      if (hash) return `hash:${hash}`;
-      const id = String((song && song.id) || '').trim().toLowerCase();
-      if (id) return `id:${id}`;
+      var hash = String((song && song.hash) || '').trim().toLowerCase();
+      if (hash) return 'hash:' + hash;
+      var id = String((song && song.id) || '').trim().toLowerCase();
+      if (id) return 'id:' + id;
       return '';
     }
 
     async function updateScriptFromUrl(scriptId, options) {
-      const silent = Boolean(options && options.silent);
-      const target = state.scripts.find((s) => s.id === scriptId);
+      var silent = Boolean(options && options.silent);
+      var target = null;
+      for (var i = 0; i < state.scripts.length; i += 1) {
+        if (state.scripts[i].id === scriptId) {
+          target = state.scripts[i];
+          break;
+        }
+      }
       if (!target || !isHttpScriptUrl(target.sourceUrl)) {
         if (!silent) ctx.ui.toast('该脚本非链接导入，请重新选择本地文件或链接导入');
         return { ok: false, changed: false };
       }
       updatingScriptId = scriptId;
       ctx.ui.refreshPanel();
+      var probe = null;
       try {
-        const res = await ctx.http.request({
+        var res = await ctx.http.request({
           method: 'GET',
           url: appendCacheBuster(target.sourceUrl),
           headers: {
-            'User-Agent': 'MELUNE-CustomSourceAdapter/1.2',
+            'User-Agent': 'MELUNE-CustomSourceAdapter/1.1',
             Accept: '*/*',
             'Cache-Control': 'no-cache',
           },
           connectTimeoutMs: 12000,
           readTimeoutMs: 25000,
         });
-        const status = Number((res && res.status) || 0);
-        const body = String((res && res.body) || '').replace(/^\uFEFF/, '').trim();
+        var status = Number((res && res.status) || 0);
+        var body = String((res && res.body) || '').replace(/^\uFEFF/, '').trim();
         if (status >= 400 || !body) {
-          throw new Error(`HTTP ${status || '网络错误'}`);
+          throw new Error('HTTP ' + (status || '网络错误'));
         }
         if (body.length > MAX_SCRIPT_CHARS) {
           throw new Error('远端脚本超过 2MB 体积上限');
         }
-        const meta = parseScriptHeader(body);
-        const nextRecord = {
-          ...target,
+        var meta = parseScriptHeader(body);
+        var nextRecord = Object.assign({}, target, {
           name: meta.name,
           version: meta.version,
           author: meta.author,
@@ -694,59 +2704,65 @@ module.exports = defineMelunePlugin({
           homepage: meta.homepage,
           code: body,
           updatedAt: Date.now(),
-        };
-        const probe = createSandboxedLxRuntime(nextRecord);
+        });
+        probe = createSandboxedLxRuntime(nextRecord);
+        await probe.waitForInited(ASYNC_INIT_TIMEOUT_MS);
         if (probe.error) {
-          throw new Error(`新脚本初始化失败：${probe.error}`);
+          throw new Error('新脚本初始化失败：' + probe.error);
         }
         if (!probe.status) {
           throw new Error('远端内容不是有效的 LX v2 音源脚本');
         }
-        const changed = body !== target.code || meta.version !== target.version;
-        state.scripts = state.scripts.map((s) => (s.id === scriptId ? nextRecord : s));
+        var changed = body !== target.code || meta.version !== target.version;
+        state.scripts = state.scripts.map(function (s) {
+          return s.id === scriptId ? nextRecord : s;
+        });
         await saveState();
         rebuildRuntimes();
         if (!silent) {
           ctx.ui.haptic('success');
           if (changed) {
-            ctx.ui.toast(`已更新「${nextRecord.name}」v${target.version} -> v${nextRecord.version}`, 3200);
+            ctx.ui.toast('已更新「' + nextRecord.name + '」v' + target.version + ' -> v' + nextRecord.version, 3200);
           } else {
-            ctx.ui.toast(`「${nextRecord.name}」已是最新脚本 (v${nextRecord.version})`, 2600);
+            ctx.ui.toast('「' + nextRecord.name + '」已是最新脚本 (v' + nextRecord.version + ')', 2600);
           }
         }
-        return { ok: true, changed, prevVersion: target.version, nextVersion: nextRecord.version };
+        return { ok: true, changed: changed, prevVersion: target.version, nextVersion: nextRecord.version };
       } catch (err) {
         if (!silent) {
-          ctx.ui.toast(`更新「${target.name}」失败：${(err && err.message) || '网络异常'}`, 3500);
+          ctx.ui.toast('更新「' + target.name + '」失败：' + ((err && err.message) || '网络异常'), 3500);
         }
         return { ok: false, changed: false };
       } finally {
+        if (probe) probe.dispose();
         updatingScriptId = '';
         ctx.ui.refreshPanel();
       }
     }
 
     async function updateAllUrlScripts() {
-      const targets = state.scripts.filter((s) => isHttpScriptUrl(s.sourceUrl));
+      var targets = state.scripts.filter(function (s) {
+        return isHttpScriptUrl(s.sourceUrl);
+      });
       if (!targets.length || updatingAll) {
         ctx.ui.toast('当前没有可在线更新的链接导入脚本');
         return;
       }
       updatingAll = true;
       ctx.ui.refreshPanel();
-      let updatedCount = 0;
-      let okCount = 0;
+      var updatedCount = 0;
+      var okCount = 0;
       try {
-        for (let i = 0; i < targets.length; i += 1) {
-          const r = await updateScriptFromUrl(targets[i].id, { silent: true });
+        for (var i = 0; i < targets.length; i += 1) {
+          var r = await updateScriptFromUrl(targets[i].id, { silent: true });
           if (r.ok) okCount += 1;
           if (r.changed) updatedCount += 1;
         }
         ctx.ui.haptic('success');
         if (updatedCount > 0) {
-          ctx.ui.toast(`已检查 ${targets.length} 个脚本，成功更新 ${updatedCount} 个`, 3200);
+          ctx.ui.toast('已检查 ' + targets.length + ' 个脚本，成功更新 ' + updatedCount + ' 个', 3200);
         } else if (okCount > 0) {
-          ctx.ui.toast(`已检查 ${okCount} 个链接脚本，全部为最新版本`, 2800);
+          ctx.ui.toast('已检查 ' + okCount + ' 个链接脚本，全部为最新版本', 2800);
         } else {
           ctx.ui.toast('脚本源暂时无法访问，请检查网络或代理后重试', 3200);
         }
@@ -756,16 +2772,120 @@ module.exports = defineMelunePlugin({
       }
     }
 
+    function pickSelfTestSong() {
+      // If player.control is granted, try reading the currently playing song
+      var hasPlayerPerm =
+        Array.isArray(ctx.permissions) && ctx.permissions.indexOf('player.control') >= 0;
+      if (hasPlayerPerm && ctx.player && typeof ctx.player.getCurrentTrack === 'function') {
+        try {
+          var cur = ctx.player.getCurrentTrack();
+          if (cur && String(cur.title || '').trim() && !cur.isLiveStream) {
+            return cur;
+          }
+        } catch (_e) {
+          // ignore
+        }
+      }
+      if (lastObservedSong && String(lastObservedSong.title || '').trim() && !lastObservedSong.isLiveStream) {
+        return lastObservedSong;
+      }
+      return {
+        id: 'lx_selftest',
+        hash: '',
+        title: '晴天',
+        artist: '周杰伦',
+        album: '叶惠美',
+        duration: 269,
+      };
+    }
+
+    async function testScriptById(scriptId) {
+      if (testingScriptId) return;
+      var sc = null;
+      for (var i = 0; i < state.scripts.length; i += 1) {
+        if (state.scripts[i].id === scriptId) {
+          sc = state.scripts[i];
+          break;
+        }
+      }
+      if (!sc) return;
+
+      testingScriptId = scriptId;
+      ctx.ui.refreshPanel();
+      var t0 = Date.now();
+      var tempRt = null;
+      try {
+        var rt = runtimes.get(scriptId);
+        if (!rt) {
+          tempRt = createSandboxedLxRuntime(sc);
+          rt = tempRt;
+        }
+        rt.clearLastRequestError();
+        await rt.waitForInited(ASYNC_INIT_TIMEOUT_MS);
+        if (rt.error) {
+          throw new Error('初始化异常：' + rt.error);
+        }
+        if (!rt.status) {
+          throw new Error('脚本未注册 request 解析回调');
+        }
+        var testSong = pickSelfTestSong();
+        var hit = await resolveViaRuntime(rt, testSong, '320');
+        var latencyMs = Math.max(1, Date.now() - t0);
+        if (hit && hit.url) {
+          var hostMatch = /^https?:\/\/([^/?#]+)/i.exec(hit.url);
+          var host = hostMatch ? hostMatch[1] : 'http';
+          var okMsg =
+            '「' + testSong.title + '」取链成功 · ' + hit.quality + ' · 节点 ' + host;
+          testResults[scriptId] = {
+            ok: true,
+            latencyMs: latencyMs,
+            message: okMsg,
+            testedAt: Date.now(),
+          };
+          ctx.ui.haptic('success');
+          ctx.ui.toast('测试通过 (' + latencyMs + 'ms)：' + okMsg, 3200);
+        } else {
+          var detail =
+            rt.lastRequestError ||
+            rt.error ||
+            '未返回可用音频直链（请检查脚本密钥、平台支持或网络）';
+          var failMsg = '「' + testSong.title + '」' + detail;
+          testResults[scriptId] = {
+            ok: false,
+            latencyMs: latencyMs,
+            message: failMsg,
+            testedAt: Date.now(),
+          };
+          ctx.ui.toast('测试失败 (' + latencyMs + 'ms)：' + detail, 3600);
+        }
+      } catch (err) {
+        var errLatency = Math.max(1, Date.now() - t0);
+        var errMsg = err && err.message ? err.message : String(err || '未知异常');
+        testResults[scriptId] = {
+          ok: false,
+          latencyMs: errLatency,
+          message: errMsg,
+          testedAt: Date.now(),
+        };
+        ctx.ui.toast('测试失败：' + errMsg, 3600);
+      } finally {
+        if (tempRt) tempRt.dispose();
+        testingScriptId = '';
+        ctx.ui.refreshPanel();
+      }
+    }
+
+    // ---- Audio Resolver Registration ----
     ctx.registerAudioResolver({
       id: 'melune-lx-source-adapter',
       label: '自定义音源脚本适配器',
       async getPinned(song) {
-        const key = buildPinTrackKey(song);
+        var key = buildPinTrackKey(song);
         if (!key || !state.pinnedMap) return null;
         return state.pinnedMap[key] || null;
       },
       async pin(song, candidate, resolvedUrl, headers) {
-        const key = buildPinTrackKey(song);
+        var key = buildPinTrackKey(song);
         if (!key || !candidate) return;
         if (!state.pinnedMap || typeof state.pinnedMap !== 'object') state.pinnedMap = {};
         state.pinnedMap[key] = {
@@ -782,105 +2902,165 @@ module.exports = defineMelunePlugin({
           url: resolvedUrl || '',
           headers: headers || undefined,
           urlCachedAt: Date.now(),
-          candidate,
+          candidate: candidate,
         };
-        const keys = Object.keys(state.pinnedMap);
+        var keys = Object.keys(state.pinnedMap);
         if (keys.length > 150) {
           delete state.pinnedMap[keys[0]];
         }
         await saveState();
       },
       async unpin(song) {
-        const key = buildPinTrackKey(song);
+        var key = buildPinTrackKey(song);
         if (!key || !state.pinnedMap || !state.pinnedMap[key]) return;
         delete state.pinnedMap[key];
         await saveState();
       },
       async searchCandidates(song, quality) {
+        if (song && String(song.title || '').trim() && !song.isLiveStream) {
+          lastObservedSong = song;
+        }
         if (!state.disclaimerAccepted || !state.enableAsAudioSource || !runtimes.size) return [];
-        const cands = [];
-        for (const rt of runtimes.values()) {
+        var cands = [];
+        var rtList = Array.from(runtimes.values());
+        for (var i = 0; i < rtList.length; i += 1) {
+          var rt = rtList[i];
+          if (!rt.initedReceived && !rt.error) {
+            await rt.waitForInited(ASYNC_INIT_TIMEOUT_MS);
+          }
           if (!rt.status) continue;
-          const srcs = resolveCandidateSourcesForSong(song, rt.sources);
-          for (const srcCode of srcs) {
-            const candId = `external:lx-adapter:${rt.record.id}:${srcCode}:${String(song.hash || song.id || '')}`;
-            rememberCandidateSong(candId, song);
+          var srcs = resolveCandidateSourcesForSong(song, rt.sources);
+          if (srcs.length > 0) {
+            for (var j = 0; j < srcs.length; j += 1) {
+              var srcCode = srcs[j];
+              var candId =
+                'external:lx-adapter:' +
+                rt.record.id +
+                ':' +
+                srcCode +
+                ':' +
+                String(song.hash || song.id || '');
+              rememberCandidateSong(candId, song);
+              cands.push({
+                id: candId,
+                channel: 'external',
+                channelLabel: '自定义源 · ' + rt.record.name,
+                provider: 'custom',
+                sourcePlatform: 'lx-adapter:' + rt.record.id + ':' + srcCode,
+                externalId: String(song.hash || song.id || ''),
+                title: song.title || '',
+                artist: song.artist || '',
+                album: song.album || '',
+                duration: song.duration || 0,
+                quality: quality || '320',
+                score: 0.9,
+              });
+            }
+          } else if (song && String(song.title || '').trim()) {
+            // Expose cross-platform auto-matching candidate when native platform ID differs
+            var autoCandId =
+              'external:lx-adapter:' + rt.record.id + ':auto:' + String(song.hash || song.id || song.title);
+            rememberCandidateSong(autoCandId, song);
             cands.push({
-              id: candId,
+              id: autoCandId,
               channel: 'external',
-              channelLabel: `自定义源 · ${rt.record.name}`,
+              channelLabel: '自定义源 · ' + rt.record.name + ' (跨平台匹配)',
               provider: 'custom',
-              sourcePlatform: `lx-adapter:${rt.record.id}:${srcCode}`,
+              sourcePlatform: 'lx-adapter:' + rt.record.id + ':auto',
               externalId: String(song.hash || song.id || ''),
               title: song.title || '',
               artist: song.artist || '',
               album: song.album || '',
               duration: song.duration || 0,
               quality: quality || '320',
-              score: 0.9,
+              score: 0.85,
             });
           }
         }
         return cands;
       },
       async resolveCandidate(cand, quality) {
-        if (!state.disclaimerAccepted || !cand || !String(cand.sourcePlatform || '').startsWith('lx-adapter:')) {
+        if (
+          !state.disclaimerAccepted ||
+          !cand ||
+          String(cand.sourcePlatform || '').indexOf('lx-adapter:') !== 0
+        ) {
           return null;
         }
-        const parts = String(cand.sourcePlatform).split(':');
-        const scriptId = parts[1] || '';
-        const srcCode = parts[2] || '';
-        const rt = runtimes.get(scriptId);
-        if (!rt || !rt.status) return null;
-        const desiredOrder = mapQualityOrder(quality);
-        const cfg = rt.sources[srcCode] || {};
-        const supported = Array.isArray(cfg.qualitys) && cfg.qualitys.length ? cfg.qualitys : ['128k', '320k', 'flac'];
-        const tryQualities = desiredOrder.filter((q) => supported.includes(q));
-        const finalQualities = tryQualities.length ? tryQualities : [supported[0]];
-        const cachedSong = candidateSongCache.get(cand.id) || null;
-        const musicInfo = buildLxMusicInfo(
-          cachedSong || {
-            id: cand.externalId,
-            hash: srcCode === 'kg' ? cand.externalId : '',
-            title: cand.title,
-            artist: cand.artist,
-            album: cand.album,
-            duration: cand.duration,
-          },
-          srcCode,
-        );
-        for (const lxQ of finalQualities) {
-          try {
-            const url = await rt.requestMusicUrl(srcCode, lxQ, musicInfo);
-            if (url) {
-              return {
-                url,
-                quality: lxQualityToMelune(lxQ),
-                sourceTag: `自定义源 · ${rt.record.name}`,
-              };
-            }
-          } catch {
-            // continue
+        var parts = String(cand.sourcePlatform).split(':');
+        var scriptId = parts[1] || '';
+        var srcCode = parts[2] || '';
+        var rt = runtimes.get(scriptId);
+        if (!rt) return null;
+        if (!rt.initedReceived && !rt.error) {
+          await rt.waitForInited(ASYNC_INIT_TIMEOUT_MS);
+        }
+        if (!rt.status) return null;
+
+        var cachedSong = candidateSongCache.get(cand.id) || {
+          id: cand.externalId,
+          hash: srcCode === 'kg' ? cand.externalId : '',
+          title: cand.title,
+          artist: cand.artist,
+          album: cand.album,
+          duration: cand.duration,
+        };
+
+        if (srcCode === 'auto') {
+          var autoHit = await resolveViaRuntime(rt, cachedSong, quality);
+          if (autoHit && autoHit.url) {
+            return {
+              url: autoHit.url,
+              quality: autoHit.quality,
+              sourceTag: autoHit.sourceTag,
+            };
           }
+          return null;
+        }
+
+        var musicInfo = buildLxMusicInfo(cachedSong, srcCode);
+        var directHit = await tryResolveWithMusicInfo(rt, srcCode, musicInfo, quality);
+        if (directHit && directHit.url) {
+          return {
+            url: directHit.url,
+            quality: directHit.quality,
+            sourceTag: directHit.sourceTag,
+          };
+        }
+        // Fall back to cross-platform matching if direct ID resolution failed
+        var fallbackHit = await resolveViaRuntime(rt, cachedSong, quality);
+        if (fallbackHit && fallbackHit.url) {
+          return {
+            url: fallbackHit.url,
+            quality: fallbackHit.quality,
+            sourceTag: fallbackHit.sourceTag,
+          };
         }
         return null;
       },
       async resolveFallback(song, quality) {
+        if (song && String(song.title || '').trim() && !song.isLiveStream) {
+          lastObservedSong = song;
+        }
         if (!state.disclaimerAccepted || !state.enableAsAudioSource || !runtimes.size) return null;
-        for (const rt of runtimes.values()) {
-          const hit = await resolveViaRuntime(rt, song, quality);
+        var rtList = Array.from(runtimes.values());
+        for (var i = 0; i < rtList.length; i += 1) {
+          var hit = await resolveViaRuntime(rtList[i], song, quality);
           if (hit && hit.url) return hit;
         }
         return null;
       },
     });
 
+    // ---- Declarative Panel ----
     ctx.registerPanel({
       title: '自定义音源脚本适配器',
-      subtitle: '纯空壳 LX 协议兼容层 · 零内置源',
-      render() {
-        const activeCount = Array.from(runtimes.values()).filter((r) => r.status).length;
-        const sections = [];
+      subtitle: '纯空壳 LX 协议兼容层 v1.1.0 · 零内置源',
+      render: function () {
+        var activeCount = Array.from(runtimes.values()).filter(function (r) {
+          return r.status;
+        }).length;
+        var sections = [];
 
         if (!state.disclaimerAccepted) {
           sections.push({
@@ -907,7 +3087,7 @@ module.exports = defineMelunePlugin({
               },
             ],
           });
-          return { displayMode: 'page', sections };
+          return { displayMode: 'page', sections: sections };
         }
 
         sections.push({
@@ -918,7 +3098,7 @@ module.exports = defineMelunePlugin({
               value: activeTab,
               action: 'switchTab',
               options: [
-                { id: 'scripts', label: `已导入脚本 (${state.scripts.length})` },
+                { id: 'scripts', label: '已导入脚本 (' + state.scripts.length + ')' },
                 { id: 'import', label: '导入脚本' },
                 { id: 'about', label: '协议与设置' },
               ],
@@ -927,17 +3107,19 @@ module.exports = defineMelunePlugin({
         });
 
         if (activeTab === 'scripts') {
-          const urlScriptCount = state.scripts.filter((s) => isHttpScriptUrl(s.sourceUrl)).length;
+          var urlScriptCount = state.scripts.filter(function (s) {
+            return isHttpScriptUrl(s.sourceUrl);
+          }).length;
           sections.push({
             blocks: [
               {
                 type: 'hero-banner',
                 compact: true,
-                title: activeCount > 0 ? `已就绪 ${activeCount} 个自定义脚本` : '尚未导入任何自定义脚本',
+                title: activeCount > 0 ? '已就绪 ' + activeCount + ' 个自定义脚本' : '尚未导入任何自定义脚本',
                 subtitle:
                   activeCount > 0
-                    ? '已接入弥音统一「音源优先级」、「单曲锁源」与「换源」链路；链接导入的脚本支持一键热更新。'
-                    : '本插件默认纯空壳，请切换到「导入脚本」页自行粘贴源码或输入脚本链接。',
+                    ? '已接入弥音「音源优先级」「单曲锁源」「换源」与跨平台自动匹配；支持一键测试取链与链接脚本热更新。'
+                    : '本插件默认纯空壳，请切换到「导入脚本」页自行粘贴源码、选择本地文件或输入脚本链接。',
                 badge: state.enableAsAudioSource ? '解析通道开启' : '解析已暂停',
                 tone: activeCount > 0 ? 'indigo' : 'slate',
                 primaryAction: { label: '导入新脚本', action: 'switchTab', payload: { value: 'import' } },
@@ -953,7 +3135,9 @@ module.exports = defineMelunePlugin({
                   buttons: [
                     {
                       id: 'lxUpdateAllScripts',
-                      label: updatingAll ? '正在检查脚本更新…' : `一键更新全部链接脚本 (${urlScriptCount})`,
+                      label: updatingAll
+                        ? '正在检查脚本更新…'
+                        : '一键更新全部链接脚本 (' + urlScriptCount + ')',
                       action: 'updateAllScripts',
                       variant: 'primary',
                     },
@@ -964,27 +3148,41 @@ module.exports = defineMelunePlugin({
           }
 
           if (state.scripts.length > 0) {
-            for (const sc of state.scripts) {
-              const rt = runtimes.get(sc.id);
-              const declaredKeys = rt ? Object.keys(rt.sources || {}) : [];
-              const hasRemoteUrl = isHttpScriptUrl(sc.sourceUrl);
-              const statusText = !sc.enabled
+            for (var idx = 0; idx < state.scripts.length; idx += 1) {
+              var sc = state.scripts[idx];
+              var rt = runtimes.get(sc.id);
+              var declaredKeys = rt ? Object.keys(rt.sources || {}) : [];
+              var hasRemoteUrl = isHttpScriptUrl(sc.sourceUrl);
+              var statusText = !sc.enabled
                 ? '已停用'
                 : rt && rt.status
-                  ? `运行中 · 平台 ${declaredKeys.join('/') || '通用'}`
-                  : `异常：${(rt && rt.error) || '未初始化'}`;
-              const buttons = [
+                  ? '运行中 · 平台 ' + (declaredKeys.join('/') || '通用')
+                  : rt && !rt.initedReceived && !rt.error
+                    ? '异步初始化中…'
+                    : '异常：' + ((rt && rt.error) || '未初始化');
+              var reqErrSuffix =
+                rt && rt.lastRequestError ? ' · 最近请求异常：' + rt.lastRequestError : '';
+
+              var buttons = [
                 {
-                  id: `toggle_${sc.id}`,
+                  id: 'test_' + sc.id,
+                  label: testingScriptId === sc.id ? '测试取链中…' : '测试取链',
+                  action: 'testScript',
+                  payload: { id: sc.id },
+                  variant: 'primary',
+                  disabled: Boolean(testingScriptId),
+                },
+                {
+                  id: 'toggle_' + sc.id,
                   label: sc.enabled ? '停用脚本' : '启用脚本',
                   action: 'toggleScript',
                   payload: { id: sc.id },
-                  variant: sc.enabled ? 'secondary' : 'primary',
+                  variant: 'secondary',
                 },
               ];
               if (hasRemoteUrl) {
                 buttons.push({
-                  id: `update_${sc.id}`,
+                  id: 'update_' + sc.id,
                   label: updatingScriptId === sc.id ? '更新中…' : '检查更新',
                   action: 'updateScript',
                   payload: { id: sc.id },
@@ -992,25 +3190,48 @@ module.exports = defineMelunePlugin({
                 });
               }
               buttons.push({
-                id: `remove_${sc.id}`,
+                id: 'remove_' + sc.id,
                 label: '删除',
                 action: 'deleteScript',
                 payload: { id: sc.id },
                 variant: 'danger',
               });
+
+              var cardBlocks = [
+                {
+                  type: 'notice',
+                  tone: sc.enabled && rt && rt.status && !rt.lastRequestError ? 'success' : 'warning',
+                  text:
+                    statusText +
+                    ' · 作者：' +
+                    sc.author +
+                    (sc.description ? ' · ' + sc.description : '') +
+                    reqErrSuffix,
+                },
+              ];
+
+              var tRes = testResults[sc.id];
+              if (tRes) {
+                cardBlocks.push({
+                  type: 'notice',
+                  tone: tRes.ok ? 'success' : 'warning',
+                  text:
+                    (tRes.ok ? '取链测试通过' : '取链测试失败') +
+                    ' (' +
+                    tRes.latencyMs +
+                    'ms) · ' +
+                    tRes.message,
+                });
+              }
+
+              cardBlocks.push({
+                type: 'button-row',
+                buttons: buttons,
+              });
+
               sections.push({
-                title: `${sc.name} v${sc.version}`,
-                blocks: [
-                  {
-                    type: 'notice',
-                    tone: sc.enabled && rt && rt.status ? 'success' : 'warning',
-                    text: `${statusText} · 作者：${sc.author}${sc.description ? ` · ${sc.description}` : ''}`,
-                  },
-                  {
-                    type: 'button-row',
-                    buttons,
-                  },
-                ],
+                title: sc.name + ' v' + sc.version,
+                blocks: cardBlocks,
               });
             }
           }
@@ -1022,7 +3243,7 @@ module.exports = defineMelunePlugin({
                 type: 'file-picker',
                 id: 'lxLocalFileImport',
                 label: '选择本地自定义音源脚本文件',
-                sub: '支持 .js / .txt / 聆澜等任意文本后缀，零后缀限制',
+                sub: '支持 .js / .txt / 任意文本后缀，兼容异步 inited 初始化脚本',
                 buttonLabel: importing ? '导入中…' : '选择本地脚本文件',
                 accept: '.js,.txt,.lx,.cjs,.mjs,*/*',
                 action: 'importFile',
@@ -1088,13 +3309,13 @@ module.exports = defineMelunePlugin({
               {
                 type: 'notice',
                 tone: 'info',
-                text: '支持协议：LX-Music Custom Source v2（EVENT_NAMES.inited / EVENT_NAMES.request / musicUrl，自动映射 kg/wy/tx 平台与 128k/320k/flac/flac24bit 音质）。本插件不附带任何内置音源。',
+                text: '支持协议：LX-Music Custom Source v2（EVENT_NAMES.inited / 异步初始化 / EVENT_NAMES.request / musicUrl），自动识别 kg/wy/tx/kw/mg 及跨平台曲目匹配，完整支持 md5 / sha256 / AES-ECB/CBC 与 128k/320k/flac/flac24bit 音质映射。本插件不附带任何内置音源。',
               },
             ],
           });
         }
 
-        return { displayMode: 'page', sections };
+        return { displayMode: 'page', sections: sections };
       },
 
       async onAction(action, payload) {
@@ -1122,13 +3343,17 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'importFile') {
-          const content = String((payload && payload.content) || '');
-          const fileName = String((payload && payload.fileName) || 'local-script');
+          var content = String((payload && payload.content) || '');
+          var fileName = String((payload && payload.fileName) || 'local-script');
           if (!content.trim()) {
             ctx.ui.toast('所选文件内容为空，请重新选择');
             return;
           }
-          await importScriptCode(content, `local://${fileName}`);
+          await importScriptCode(content, 'local://' + fileName);
+          return;
+        }
+        if (action === 'testScript' && payload && payload.id) {
+          await testScriptById(String(payload.id));
           return;
         }
         if (action === 'updateScript' && payload && payload.id) {
@@ -1140,16 +3365,21 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'toggleScript' && payload && payload.id) {
-          const id = String(payload.id);
-          state.scripts = state.scripts.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s));
+          var id = String(payload.id);
+          state.scripts = state.scripts.map(function (s) {
+            return s.id === id ? Object.assign({}, s, { enabled: !s.enabled }) : s;
+          });
           await saveState();
           rebuildRuntimes();
           ctx.ui.refreshPanel();
           return;
         }
         if (action === 'deleteScript' && payload && payload.id) {
-          const id = String(payload.id);
-          state.scripts = state.scripts.filter((s) => s.id !== id);
+          var delId = String(payload.id);
+          state.scripts = state.scripts.filter(function (s) {
+            return s.id !== delId;
+          });
+          delete testResults[delId];
           await saveState();
           rebuildRuntimes();
           ctx.ui.toast('已删除自定义脚本');
@@ -1164,6 +3394,7 @@ module.exports = defineMelunePlugin({
         }
         if (action === 'clearAllScripts') {
           state.scripts = [];
+          testResults = {};
           await saveState();
           rebuildRuntimes();
           ctx.ui.toast('已清空全部自定义脚本');

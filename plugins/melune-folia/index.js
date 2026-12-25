@@ -1,10 +1,10 @@
 /**
- * melune-folia (封面视界) — v3.4.0
+ * melune-folia (封面视界) — v3.5.0
  *
  * Official melune-ext/v1 full visual stage package:
  * 1) 竖版封面视界 (歌单 | 专辑 | 歌手 Apple Watch 球面蜂窝 | 在播队列)
  * 2) 横屏四大舞台: 沉浸工作台 (studio) + 手机自适应封面矩阵 (mosaic)
- *    + 纯画布 120Hz 零闪烁 3D 封面流 (coverflow) + 全新黑胶时钟屏保 (clock)
+ *    + 纯画布 120Hz Coda 镜面画廊 / 极光影院 3D 封面流 (coverflow) + 黑胶时钟屏保 (clock)
  * Disabling/uninstalling restores MELUNE to a pure minimalist portrait core.
  */
 
@@ -29,11 +29,13 @@ const DEFAULT_PREFS = {
   mosaicDensity: 'auto', // 'auto' | 'compact' | 'spacious'
   coverFlowScale: 'large', // 'large' | 'compact'
   coverFlowSpread: 'wide', // 'wide' | 'balanced'
-  coverFlowStyle: 'aurora', // 'aurora' | 'minimal'
+  coverFlowStyle: 'coda', // 'coda' (日白夜黑极简镜面画廊) | 'aurora' (极光影院暗底)
   clockStyle: 'vinyl-desk', // 'vinyl-desk' | 'standby' | 'minimal'
   clockShowSeconds: false,
   gravityParallax: true,
   gravityStrength: 'normal', // 'subtle' | 'normal' | 'vivid'
+  gravityScroll: true, // 重力倾斜滑动翻阅 3D 封面
+  gravityScrollSensitivity: 'normal', // 'gentle' | 'normal' | 'brisk'
 };
 
 function sanitizePrefs(raw) {
@@ -51,6 +53,14 @@ function sanitizePrefs(raw) {
     src.mosaicDensity === 'compact' || src.mosaicDensity === 'spacious' ? src.mosaicDensity : 'auto';
   const clockStyle =
     src.clockStyle === 'standby' || src.clockStyle === 'minimal' ? src.clockStyle : 'vinyl-desk';
+  // Backwards compatible with v3.4 prefs:
+  // - explicit 'aurora' is preserved unless unset
+  // - legacy 'minimal' and unset default cleanly to 'coda' (Coda 极简镜面画廊)
+  const coverFlowStyle = src.coverFlowStyle === 'aurora' ? 'aurora' : 'coda';
+  const gravityScrollSensitivity =
+    src.gravityScrollSensitivity === 'gentle' || src.gravityScrollSensitivity === 'brisk'
+      ? src.gravityScrollSensitivity
+      : 'normal';
 
   return {
     activeUiTab,
@@ -69,12 +79,14 @@ function sanitizePrefs(raw) {
     mosaicDensity,
     coverFlowScale: src.coverFlowScale === 'compact' ? 'compact' : 'large',
     coverFlowSpread: src.coverFlowSpread === 'balanced' ? 'balanced' : 'wide',
-    coverFlowStyle: src.coverFlowStyle === 'minimal' ? 'minimal' : 'aurora',
+    coverFlowStyle,
     clockStyle,
     clockShowSeconds: Boolean(src.clockShowSeconds),
     gravityParallax: src.gravityParallax !== false,
     gravityStrength:
       src.gravityStrength === 'subtle' || src.gravityStrength === 'vivid' ? src.gravityStrength : 'normal',
+    gravityScroll: src.gravityScroll !== false,
+    gravityScrollSensitivity,
   };
 }
 
@@ -151,6 +163,8 @@ module.exports = defineMelunePlugin({
             coverFlowStyle: prefs.coverFlowStyle,
             gravityParallax: prefs.gravityParallax,
             gravityStrength: prefs.gravityStrength,
+            gravityScroll: prefs.gravityScroll,
+            gravityScrollSensitivity: prefs.gravityScrollSensitivity,
           },
         });
       }
@@ -180,7 +194,7 @@ module.exports = defineMelunePlugin({
     registerCapabilities();
     ctx.log(
       'info',
-      `封面视界 v3.4.0 已就绪 (tab=${prefs.activeUiTab}, studio=${prefs.enableStudio}, mosaic=${prefs.enableMosaic}, coverflow=${prefs.enableCoverFlow}, clock=${prefs.enableClock}, gravity=${prefs.gravityParallax})`,
+      `封面视界 v3.5.0 已就绪 (tab=${prefs.activeUiTab}, studio=${prefs.enableStudio}, mosaic=${prefs.enableMosaic}, coverflow=${prefs.enableCoverFlow}, style=${prefs.coverFlowStyle}, gravityScroll=${prefs.gravityScroll}/${prefs.gravityScrollSensitivity}, clock=${prefs.enableClock})`,
     );
 
     ctx.registerPanel({
@@ -195,7 +209,7 @@ module.exports = defineMelunePlugin({
         if (curStage === 'clock' && prefs.enableClock) {
           return { text: '黑胶时钟', tone: 'accent' };
         }
-        return { text: 'v3.4.0 重力 3D', tone: 'success' };
+        return { text: 'v3.5.0 镜面画廊', tone: 'success' };
       },
 
       render() {
@@ -416,12 +430,33 @@ module.exports = defineMelunePlugin({
                 },
                 {
                   type: 'filter-chips',
-                  title: '舞台光效风格',
+                  title: '舞台视觉风格',
                   items: [
-                    { id: 'cfs-aurora', label: '极光倒影', active: prefs.coverFlowStyle === 'aurora', action: 'setCoverFlowStyle', payload: { value: 'aurora' } },
-                    { id: 'cfs-minimal', label: '纯净暗场', active: prefs.coverFlowStyle === 'minimal', action: 'setCoverFlowStyle', payload: { value: 'minimal' } },
+                    { id: 'cfs-coda', label: 'Coda 镜面画廊 (日白夜黑)', active: prefs.coverFlowStyle === 'coda', action: 'setCoverFlowStyle', payload: { value: 'coda' } },
+                    { id: 'cfs-aurora', label: '极光影院', active: prefs.coverFlowStyle === 'aurora', action: 'setCoverFlowStyle', payload: { value: 'aurora' } },
                   ],
                 },
+                {
+                  type: 'toggle',
+                  id: 'folia-gravity-scroll',
+                  label: '重力倾斜滑动翻阅 3D 封面',
+                  sub: '左右轻倾设备即可顺滑滚动 3D 封面画廊，回正自动阻尼停驻',
+                  value: prefs.gravityScroll,
+                  action: 'toggleGravityScroll',
+                },
+                ...(prefs.gravityScroll
+                  ? [
+                      {
+                        type: 'filter-chips',
+                        title: '重力倾斜滑动灵敏度',
+                        items: [
+                          { id: 'gs-gentle', label: '轻柔', active: prefs.gravityScrollSensitivity === 'gentle', action: 'setGravityScrollSensitivity', payload: { value: 'gentle' } },
+                          { id: 'gs-normal', label: '标准 (推荐)', active: prefs.gravityScrollSensitivity === 'normal', action: 'setGravityScrollSensitivity', payload: { value: 'normal' } },
+                          { id: 'gs-brisk', label: '敏捷', active: prefs.gravityScrollSensitivity === 'brisk', action: 'setGravityScrollSensitivity', payload: { value: 'brisk' } },
+                        ],
+                      },
+                    ]
+                  : []),
               ],
             },
             {
@@ -546,7 +581,7 @@ module.exports = defineMelunePlugin({
         });
 
         return {
-          subtitle: '封面视界 v3.4.0 · 重力陀螺仪 3D 视差 + 120Hz 零闪烁全舞台',
+          subtitle: '封面视界 v3.5.0 · Coda 镜面画廊 + 重力倾斜滑动 + 120Hz 全舞台',
           sections,
         };
       },
@@ -641,9 +676,25 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'setCoverFlowStyle') {
-          const v = payload && payload.value === 'minimal' ? 'minimal' : 'aurora';
+          const v = payload && payload.value === 'aurora' ? 'aurora' : 'coda';
           await savePrefs({ coverFlowStyle: v });
-          ctx.ui.toast(v === 'minimal' ? '3D 封面已切换为纯净暗场风格' : '3D 封面已切换为极光倒影风格');
+          ctx.ui.toast(
+            v === 'coda' ? '3D 封面已切换为 Coda 镜面画廊（日白夜黑）' : '3D 封面已切换为极光影院风格',
+          );
+          return;
+        }
+        if (action === 'toggleGravityScroll') {
+          await savePrefs({ gravityScroll: !prefs.gravityScroll });
+          ctx.ui.toast(prefs.gravityScroll ? '已开启 3D 封面重力倾斜滑动' : '已关闭 3D 封面重力倾斜滑动');
+          return;
+        }
+        if (action === 'setGravityScrollSensitivity') {
+          const raw = String((payload && payload.value) || 'normal');
+          const v = raw === 'gentle' || raw === 'brisk' ? raw : 'normal';
+          await savePrefs({ gravityScrollSensitivity: v });
+          ctx.ui.toast(
+            v === 'gentle' ? '重力滑动灵敏度已设为轻柔' : v === 'brisk' ? '重力滑动灵敏度已设为敏捷' : '重力滑动灵敏度已设为标准',
+          );
           return;
         }
         if (action === 'setMosaicDensity') {
