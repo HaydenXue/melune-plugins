@@ -1,8 +1,11 @@
-// melune-radio-ambience v1.0.1 (melune-ext/v1, strict ES2019)
-// Open-source Radio Browser global music stations & ambient focus streams.
+// melune-radio-ambience v1.1.0 (melune-ext/v1 + schemaVersion 2, strict ES2019)
+// Open-source Radio Browser global music stations & ambient focus streams with full v2 workspace support.
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
+    var PLUGIN_ID = 'melune-radio-ambience';
+    var WORKSPACE_ID = 'radio';
+    var ACCENT_COLOR = '#0EA5E9';
     var API_HOSTS = [
       'https://de1.api.radio-browser.info',
       'https://at1.api.radio-browser.info',
@@ -13,16 +16,30 @@ module.exports = defineMelunePlugin({
       'Icy-MetaData': '1'
     };
     var STORAGE_CACHE_KEY = 'radio_ambience.url_cache.v1';
+    var STORAGE_FAVS_KEY = 'radio_ambience.favorites.v1';
     var MAX_URL_CACHE = 200;
 
     var GENRES = [
-      { id: 'lofi', label: 'Lo-Fi 专注' },
-      { id: 'ambient', label: '白噪音/氛围' },
-      { id: 'jazz', label: '爵士 Jazz' },
-      { id: 'classical', label: '古典音乐' },
-      { id: 'chinese', label: '华语电台' },
-      { id: 'jpop', label: '日音 J-Pop' },
-      { id: 'chillout', label: '轻音 Chill' }
+      { id: 'lofi', label: 'Lo-Fi 专注', sub: '学习与编程氛围节奏', color: 'linear-gradient(135deg, #0EA5E9, #6366F1)' },
+      { id: 'ambient', label: '白噪音/氛围', sub: '自然声景与冥想助眠', color: 'linear-gradient(135deg, #0D9488, #2DD4BF)' },
+      { id: 'jazz', label: '爵士 Jazz', sub: '深夜咖啡馆与经典爵士', color: 'linear-gradient(135deg, #D97706, #F59E0B)' },
+      { id: 'classical', label: '古典音乐', sub: '交响乐与室内乐直播', color: 'linear-gradient(135deg, #7C3AED, #A78BFA)' },
+      { id: 'chinese', label: '华语电台', sub: '华语流行与怀旧金曲', color: 'linear-gradient(135deg, #E11D48, #FB7185)' },
+      { id: 'jpop', label: '日音 J-Pop', sub: '日系流行与动漫电台', color: 'linear-gradient(135deg, #EC4899, #F472B6)' },
+      { id: 'chillout', label: '轻音 Chill', sub: '弛放电子与轻音乐', color: 'linear-gradient(135deg, #2563EB, #38BDF8)' }
+    ];
+
+    var HOT_SEARCH_TERMS = [
+      { keyword: 'Lo-Fi', desc: '专注学习节奏' },
+      { keyword: 'Ambient', desc: '白噪音与自然氛围' },
+      { keyword: 'Jazz', desc: '全球爵士直播' },
+      { keyword: 'Classical', desc: '古典交响电台' },
+      { keyword: 'Chillout', desc: '轻松弛放音乐' },
+      { keyword: 'Rain', desc: '雨声与助眠白噪音' },
+      { keyword: 'BBC', desc: '国际广播电台' },
+      { keyword: 'NHK', desc: '日本公共电台' },
+      { keyword: 'Anime', desc: '日系动漫音乐' },
+      { keyword: 'Chinese', desc: '华语音乐电台' }
     ];
 
     var activeGenre = 'lofi';
@@ -30,6 +47,8 @@ module.exports = defineMelunePlugin({
     var loading = false;
     var stations = [];
     var stationUrlById = {};
+    var favoriteStations = [];
+    var genreCache = {};
 
     try {
       var savedCache = await ctx.storage.get(STORAGE_CACHE_KEY, null);
@@ -40,6 +59,17 @@ module.exports = defineMelunePlugin({
       stationUrlById = {};
     }
 
+    try {
+      var savedFavs = await ctx.storage.get(STORAGE_FAVS_KEY, null);
+      if (Array.isArray(savedFavs)) {
+        favoriteStations = savedFavs.filter(function (s) {
+          return Boolean(s && s.id && s.title);
+        });
+      }
+    } catch (_e2) {
+      favoriteStations = [];
+    }
+
     function safeLog(level, message) {
       try {
         if (typeof ctx.log === 'function') {
@@ -48,6 +78,14 @@ module.exports = defineMelunePlugin({
       } catch (_e) {
         // ignore
       }
+    }
+
+    function getTimeGreeting() {
+      var h = new Date().getHours();
+      if (h < 6) return '夜深了';
+      if (h < 12) return '早安';
+      if (h < 18) return '午后好';
+      return '晚上好';
     }
 
     function isUnsupportedPlaylistOrHls(url) {
@@ -78,6 +116,42 @@ module.exports = defineMelunePlugin({
       } catch (_e) {
         // non-fatal
       }
+    }
+
+    async function persistFavorites() {
+      try {
+        await ctx.storage.set(STORAGE_FAVS_KEY, favoriteStations.slice(0, 100));
+      } catch (_e) {
+        // non-fatal
+      }
+    }
+
+    function isFavoriteId(songId) {
+      var target = String(songId || '');
+      for (var i = 0; i < favoriteStations.length; i += 1) {
+        if (favoriteStations[i].id === target) return true;
+      }
+      return false;
+    }
+
+    async function toggleFavoriteStation(song) {
+      if (!song || !song.id) return false;
+      var idx = -1;
+      for (var i = 0; i < favoriteStations.length; i += 1) {
+        if (favoriteStations[i].id === song.id) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx >= 0) {
+        favoriteStations.splice(idx, 1);
+        await persistFavorites();
+        return false;
+      }
+      favoriteStations.unshift(song);
+      if (favoriteStations.length > 100) favoriteStations = favoriteStations.slice(0, 100);
+      await persistFavorites();
+      return true;
     }
 
     async function fetchRadioJson(path) {
@@ -172,8 +246,10 @@ module.exports = defineMelunePlugin({
         isLiveStream: true,
         lyricsMode: 'unsupported',
         resolvedUrl: url,
-        sourcePluginId: 'melune-radio-ambience',
+        sourcePluginId: PLUGIN_ID,
+        sourcePlatform: 'radio',
         sourceTrackId: uuid,
+        sourceTag: '开源电台',
         extra: {
           streamUrl: url,
           stationUuid: uuid,
@@ -182,23 +258,59 @@ module.exports = defineMelunePlugin({
       };
     }
 
+    function filterValidStations(rows) {
+      return (Array.isArray(rows) ? rows : []).filter(function (r) {
+        if (!r) return false;
+        if (r.lastcheckok === 0 || r.lastcheckok === '0') return false;
+        if (Number(r.hls) === 1) return false;
+        var u = String(r.url_resolved || r.url || '').trim();
+        return !isUnsupportedPlaylistOrHls(u);
+      });
+    }
+
+    async function fetchStationsByTag(tag, limit, force) {
+      var key = String(tag || 'lofi').toLowerCase();
+      var cached = genreCache[key];
+      if (!force && cached && cached.tracks.length && Date.now() - cached.at < 8 * 60 * 1000) {
+        return cached.tracks.slice(0, limit || 25);
+      }
+      var reqLimit = Math.max(25, Number(limit || 25) + 10);
+      var rows = await fetchRadioJson('/json/stations/bytag/' + encodeURIComponent(key) + '?limit=' + reqLimit + '&hidebroken=true&order=votes&reverse=true');
+      var list = filterValidStations(rows).slice(0, limit || 25).map(toRadioSong);
+      genreCache[key] = { at: Date.now(), tracks: list };
+      void persistUrlCache();
+      return list;
+    }
+
+    async function searchRadioStations(query, limit) {
+      var q = String(query || '').trim();
+      if (!q) return [];
+      var maxCount = Math.max(1, Math.min(40, Number(limit || 25)));
+      var rows = await fetchRadioJson('/json/stations/byname/' + encodeURIComponent(q) + '?limit=' + (maxCount + 10) + '&hidebroken=true&order=votes&reverse=true').catch(function () { return []; });
+      var list = filterValidStations(rows).map(toRadioSong);
+      if (list.length < 5) {
+        var byTag = await fetchRadioJson('/json/stations/bytag/' + encodeURIComponent(q.toLowerCase()) + '?limit=20&hidebroken=true&order=votes&reverse=true').catch(function () { return []; });
+        var tagList = filterValidStations(byTag).map(toRadioSong);
+        var seen = {};
+        for (var i = 0; i < list.length; i += 1) seen[list[i].id] = true;
+        for (var j = 0; j < tagList.length; j += 1) {
+          if (!seen[tagList[j].id]) {
+            seen[tagList[j].id] = true;
+            list.push(tagList[j]);
+          }
+        }
+      }
+      void persistUrlCache();
+      return list.slice(0, maxCount);
+    }
+
     async function loadStations(tagOrQuery, isSearch) {
       loading = true;
       ctx.ui.refreshPanel();
       try {
-        var path = isSearch
-          ? '/json/stations/byname/' + encodeURIComponent(tagOrQuery) + '?limit=35&hidebroken=true&order=votes&reverse=true'
-          : '/json/stations/bytag/' + encodeURIComponent(tagOrQuery) + '?limit=35&hidebroken=true&order=votes&reverse=true';
-        var rows = await fetchRadioJson(path);
-        var filtered = (Array.isArray(rows) ? rows : []).filter(function (r) {
-          if (!r) return false;
-          if (r.lastcheckok === 0 || r.lastcheckok === '0') return false;
-          if (Number(r.hls) === 1) return false;
-          var u = String(r.url_resolved || r.url || '').trim();
-          return !isUnsupportedPlaylistOrHls(u);
-        });
-        stations = filtered.slice(0, 25).map(toRadioSong);
-        void persistUrlCache();
+        stations = isSearch
+          ? await searchRadioStations(tagOrQuery, 25)
+          : await fetchStationsByTag(tagOrQuery, 25, false);
       } catch (e) {
         ctx.ui.toast((e && e.message) || '加载电台失败');
       } finally {
@@ -207,10 +319,38 @@ module.exports = defineMelunePlugin({
       }
     }
 
-    // Register Audio Resolver so saved/synced/queued live radio tracks always resolve cleanly
+    function mapGenreShelfItems() {
+      return GENRES.map(function (g) {
+        return {
+          id: 'genre:' + g.id,
+          playlistId: 'genre:' + g.id,
+          title: g.label,
+          subtitle: g.sub,
+          badge: '24H 直播',
+          placeholderColor: g.color,
+          action: 'playGenre',
+          payload: { genre: g.id, name: g.label }
+        };
+      });
+    }
+
+    // 1. Register Search Provider
+    if (typeof ctx.registerSearchProvider === 'function') {
+      ctx.registerSearchProvider({
+        id: PLUGIN_ID,
+        label: '开源电台',
+        badge: '电台',
+        async search(q, page, pageSize) {
+          var list = await searchRadioStations(q, pageSize || 20).catch(function () { return []; });
+          return { songs: list, total: list.length };
+        }
+      });
+    }
+
+    // 2. Register Audio Resolver so saved/synced/queued live radio tracks always resolve cleanly
     if (typeof ctx.registerAudioResolver === 'function') {
       ctx.registerAudioResolver({
-        id: 'melune-radio-ambience',
+        id: PLUGIN_ID,
         label: '全球开源电台直播流',
         async searchCandidates() {
           return [];
@@ -222,7 +362,7 @@ module.exports = defineMelunePlugin({
           if (!song) return null;
           var rawId = String(song.id || '').trim();
           var isRadioTrack =
-            song.sourcePluginId === 'melune-radio-ambience' || rawId.indexOf('radio:') === 0;
+            song.sourcePluginId === PLUGIN_ID || rawId.indexOf('radio:') === 0;
           if (!isRadioTrack) return null;
 
           var extra = song.extra && typeof song.extra === 'object' ? song.extra : {};
@@ -267,56 +407,283 @@ module.exports = defineMelunePlugin({
       });
     }
 
+    // 3. Register Full melune-ext/v2 Source Workspace Provider
+    if (typeof ctx.registerSourceWorkspaceProvider === 'function') {
+      ctx.registerSourceWorkspaceProvider({
+        listWorkspaces: function () {
+          return [
+            {
+              id: WORKSPACE_ID,
+              label: '全球开源电台',
+              shortLabel: '开源电台',
+              badge: favoriteStations.length ? (favoriteStations.length + ' 收藏') : '24H 直播',
+              accentColor: ACCENT_COLOR,
+              icon: 'radio',
+              capabilities: ['home', 'library', 'playlist', 'search', 'hotSearch', 'profile']
+            }
+          ];
+        },
+
+        async getHomeFeed(workspaceId, options) {
+          var force = Boolean(options && (options.force || options.forceRefresh));
+          var featured = await fetchStationsByTag(activeGenre || 'lofi', 20, force).catch(function () { return stations; });
+          var shelves = [];
+          if (favoriteStations.length) {
+            shelves.push({
+              id: 'radio_fav_shelf',
+              title: '我的收藏电台',
+              subtitle: favoriteStations.length + ' 个常听频道 · 一键直听',
+              layout: 'row',
+              items: [
+                {
+                  id: 'favorites',
+                  playlistId: 'favorites',
+                  title: '我收藏的电台',
+                  subtitle: favoriteStations.length + ' 个直播频道',
+                  coverUrl: (favoriteStations[0] && favoriteStations[0].coverUrl) || undefined,
+                  badge: '收藏',
+                  placeholderColor: 'linear-gradient(135deg, #0EA5E9, #0284C7)',
+                  action: 'playFavorites',
+                  payload: {}
+                }
+              ]
+            });
+          }
+          shelves.push({
+            id: 'radio_genres',
+            title: '全球流派与白噪音频道',
+            subtitle: 'Radio Browser 开源目录 · 免登录零广告 24 小时直播',
+            layout: 'grid',
+            items: mapGenreShelfItems()
+          });
+          return {
+            title: '全球开源电台',
+            subtitle: 'Radio Browser 开放目录 · 免登录直听全球音乐与专注白噪音',
+            greeting: getTimeGreeting(),
+            accentColor: ACCENT_COLOR,
+            shelves: shelves,
+            tracks: featured,
+            tracksTitle: '精选 24 小时直播电台',
+            refreshAction: { label: '刷新电台目录', action: 'wsRefresh' }
+          };
+        },
+
+        async getLibrary() {
+          var favPlaylistItem = {
+            id: 'favorites',
+            playlistId: 'favorites',
+            title: '我的收藏电台',
+            subtitle: favoriteStations.length ? (favoriteStations.length + ' 个已收藏频道') : '在电台列表中点击收藏常听频道',
+            coverUrl: (favoriteStations[0] && favoriteStations[0].coverUrl) || undefined,
+            trackCount: favoriteStations.length,
+            isOwner: true,
+            isFavorite: true,
+            badge: '收藏',
+            placeholderColor: ACCENT_COLOR,
+            action: 'playFavorites',
+            payload: {}
+          };
+          var genreItems = mapGenreShelfItems();
+          var sections = [
+            {
+              id: 'radio_lib_favs',
+              title: '收藏电台',
+              subtitle: favoriteStations.length + ' 个频道',
+              items: [favPlaylistItem]
+            },
+            {
+              id: 'radio_lib_genres',
+              title: '流派电台频道',
+              subtitle: GENRES.length + ' 大流派',
+              items: genreItems
+            }
+          ];
+          return {
+            loggedIn: true,
+            nickname: 'Radio Browser 开源目录',
+            avatar: '',
+            subtitle: '免登录使用 · 已收藏 ' + favoriteStations.length + ' 个常听电台',
+            badge: '开源免费',
+            accentColor: ACCENT_COLOR,
+            favorites: [favPlaylistItem],
+            playlists: [favPlaylistItem].concat(genreItems),
+            sections: sections,
+            loginActions: [],
+            refreshAction: { label: '刷新目录', action: 'wsRefresh' }
+          };
+        },
+
+        async getPlaylistTracks(workspaceId, playlistId) {
+          var target = typeof playlistId === 'undefined' ? workspaceId : playlistId;
+          if (target && typeof target === 'object') {
+            target = target.playlistId || target.genre || target.id || '';
+          }
+          var s = String(target || '').trim().toLowerCase();
+          if (!s || s === 'top') return fetchStationsByTag(activeGenre || 'lofi', 25, false);
+          if (s === 'favorites') return favoriteStations.slice();
+          var cleanGenre = s.indexOf('genre:') === 0 ? s.slice(6) : s;
+          return fetchStationsByTag(cleanGenre, 25, false);
+        },
+
+        async getHotSearch() {
+          return HOT_SEARCH_TERMS.map(function (it, idx) {
+            return {
+              keyword: it.keyword,
+              title: it.keyword,
+              score: (20 - idx) * 1000,
+              desc: it.desc,
+              badge: idx < 3 ? '热' : ''
+            };
+          });
+        },
+
+        async searchScoped(workspaceId, query, scope, page, pageSize) {
+          var q = typeof query === 'object' && query !== null ? (query.query || query.keyword) : query;
+          var sc = typeof query === 'object' && query !== null ? (query.scope || query.type || 'song') : (scope || 'song');
+          var pg = typeof query === 'object' && query !== null ? Number(query.page || 1) : Number(page || 1);
+          var ps = typeof query === 'object' && query !== null ? Number(query.pageSize || 25) : Number(pageSize || 25);
+          var kw = String(q || '').trim();
+          var normSc = String(sc).toLowerCase().replace(/s$/, '');
+          if (normSc === 'playlist') {
+            var matchedGenres = mapGenreShelfItems().filter(function (g) {
+              return !kw || g.title.toLowerCase().indexOf(kw.toLowerCase()) >= 0 || g.id.indexOf(kw.toLowerCase()) >= 0;
+            });
+            return { scope: 'playlist', query: kw, page: pg, pageSize: ps, total: matchedGenres.length, hasMore: false, songs: [], playlists: matchedGenres, artists: [], albums: [], items: matchedGenres };
+          }
+          var found = await searchRadioStations(kw, ps);
+          return {
+            scope: 'song',
+            query: kw,
+            page: pg,
+            pageSize: ps,
+            total: found.length,
+            hasMore: false,
+            songs: found,
+            playlists: [],
+            artists: [],
+            albums: [],
+            items: found
+          };
+        },
+
+        async getProfile() {
+          return {
+            loggedIn: true,
+            nickname: '全球开源电台',
+            avatar: '',
+            subtitle: 'Radio Browser 开放电台目录 · 免登录零广告',
+            badge: '24H 直播',
+            accentColor: ACCENT_COLOR,
+            metrics: [
+              { label: '收藏频道', value: String(favoriteStations.length) },
+              { label: '流派目录', value: GENRES.length + ' 组' }
+            ],
+            primaryAction: favoriteStations.length
+              ? { label: '播放收藏电台', action: 'playFavorites' }
+              : { label: '播放 Lo-Fi 专注电台', action: 'playGenre', payload: { genre: 'lofi' } },
+            secondaryAction: { label: '刷新电台列表', action: 'wsRefresh' },
+            playlists: mapGenreShelfItems()
+          };
+        },
+
+        async onAction(workspaceId, action, payload) {
+          var p = payload || {};
+          if (action === 'playGenre' && p.genre) {
+            ctx.ui.toast('正在载入电台频道…', 1400);
+            var list = await fetchStationsByTag(String(p.genre), 25, false);
+            if (list.length) {
+              await ctx.player.playTracks(list, 0);
+              ctx.ui.haptic('light');
+            } else {
+              ctx.ui.toast('该分类暂无可用直播电台');
+            }
+            return;
+          }
+          if (action === 'playFavorites') {
+            if (favoriteStations.length) {
+              await ctx.player.playTracks(favoriteStations, 0);
+            } else {
+              ctx.ui.toast('尚未收藏任何电台');
+            }
+            return;
+          }
+          if (action === 'toggleFavorite' && p.song) {
+            var added = await toggleFavoriteStation(p.song);
+            ctx.ui.toast(added ? '已收藏电台' : '已取消收藏');
+            ctx.ui.refreshPanel();
+            return;
+          }
+          if (action === 'wsRefresh') {
+            genreCache = {};
+            await loadStations(activeGenre, false);
+            ctx.ui.toast('电台目录已刷新');
+          }
+        }
+      });
+    }
+
+    // 4. Register v2.9 & v3 Compatible Panel
     ctx.registerPanel({
       title: '全球开源电台与白噪音',
       getBadge: function () {
+        if (favoriteStations.length) return { text: favoriteStations.length + ' 收藏', tone: 'accent' };
         if (stations.length) return { text: stations.length + ' 频道', tone: 'accent' };
         return { text: 'Radio Browser', tone: 'muted' };
       },
       async render() {
+        var sections = [
+          {
+            blocks: [
+              {
+                type: 'compact-header',
+                title: '全球开源电台 & 专注白噪音',
+                subtitle: 'Radio Browser 开源目录 · 零广告 24 小时直播流 · 已收藏 ' + favoriteStations.length + ' 频道',
+                primaryAction: { label: '保存当前列表到本地歌单', action: 'saveLocal', disabled: !stations.length },
+                secondaryAction: favoriteStations.length ? { label: '播收藏 (' + favoriteStations.length + ')', action: 'playFavs' } : undefined
+              },
+              {
+                type: 'filter-chips',
+                items: GENRES.map(function (g) {
+                  return { id: 'rd-' + g.id, label: g.label, active: !keyword && activeGenre === g.id, action: 'pickGenre', payload: { genre: g.id } };
+                })
+              },
+              {
+                type: 'search-bar',
+                id: 'rdSearch',
+                placeholder: '搜索全球电台名称（如 Rain / BBC / NHK / 经典）…',
+                value: keyword,
+                submitLabel: loading ? '搜索中' : '搜索',
+                action: 'runSearch',
+                clearAction: 'clearSearch'
+              },
+              {
+                type: 'track-list',
+                emptyText: loading ? '正在连接全球电台目录…' : '暂无电台，点击流派标签加载',
+                items: stations.map(function (s, idx) {
+                  var faved = isFavoriteId(s.id);
+                  return {
+                    id: s.id,
+                    title: s.title,
+                    artist: s.artist,
+                    coverUrl: s.coverUrl,
+                    badge: faved ? '已收藏' : undefined,
+                    badgeTone: faved ? 'accent' : undefined,
+                    action: 'playAt',
+                    payload: { index: idx },
+                    secondaryAction: {
+                      label: faved ? '取消收藏' : '收藏',
+                      action: 'toggleFavAt',
+                      payload: { index: idx }
+                    }
+                  };
+                })
+              }
+            ]
+          }
+        ];
         return {
           displayMode: 'page',
-          sections: [
-            {
-              blocks: [
-                {
-                  type: 'compact-header',
-                  title: '全球开源电台 & 专注白噪音',
-                  subtitle: 'Radio Browser 开源目录 · 零广告 24 小时直播流',
-                  primaryAction: { label: '保存当前列表到本地歌单', action: 'saveLocal', disabled: !stations.length }
-                },
-                {
-                  type: 'filter-chips',
-                  items: GENRES.map(function (g) {
-                    return { id: 'rd-' + g.id, label: g.label, active: !keyword && activeGenre === g.id, action: 'pickGenre', payload: { genre: g.id } };
-                  })
-                },
-                {
-                  type: 'search-bar',
-                  id: 'rdSearch',
-                  placeholder: '搜索全球电台名称（如 Rain / BBC / NHK / 经典）…',
-                  value: keyword,
-                  submitLabel: loading ? '搜索中' : '搜索',
-                  action: 'runSearch',
-                  clearAction: 'clearSearch'
-                },
-                {
-                  type: 'track-list',
-                  emptyText: loading ? '正在连接全球电台目录…' : '暂无电台，点击流派标签加载',
-                  items: stations.map(function (s, idx) {
-                    return {
-                      id: s.id,
-                      title: s.title,
-                      artist: s.artist,
-                      coverUrl: s.coverUrl,
-                      action: 'playAt',
-                      payload: { index: idx }
-                    };
-                  })
-                }
-              ]
-            }
-          ]
+          sections: sections
         };
       },
       async onAction(action, payload) {
@@ -341,12 +708,25 @@ module.exports = defineMelunePlugin({
           await ctx.player.playTracks(stations, Number(payload && payload.index) || 0);
           return;
         }
+        if (action === 'playFavs' && favoriteStations.length) {
+          await ctx.player.playTracks(favoriteStations, 0);
+          return;
+        }
+        if (action === 'toggleFavAt' && payload && typeof payload.index === 'number') {
+          var target = stations[payload.index];
+          if (target) {
+            var added = await toggleFavoriteStation(target);
+            ctx.ui.toast(added ? '已加入收藏电台' : '已取消收藏');
+            ctx.ui.refreshPanel();
+          }
+          return;
+        }
         if (action === 'saveLocal' && stations.length && ctx.localPlaylists) {
           var title = keyword ? '网络电台 · ' + keyword : '全球电台 · ' + activeGenre.toUpperCase();
           var pl = await ctx.localPlaylists.create(title, '由全球开源电台与白噪音插件导入');
           if (pl && pl.id) {
-            var added = await ctx.localPlaylists.addTracks(pl.id, stations.slice(0, 20));
-            var count = typeof added === 'number' ? added : (added && typeof added.added === 'number' ? added.added : Math.min(20, stations.length));
+            var addedCount = await ctx.localPlaylists.addTracks(pl.id, stations.slice(0, 20));
+            var count = typeof addedCount === 'number' ? addedCount : (addedCount && typeof addedCount.added === 'number' ? addedCount.added : Math.min(20, stations.length));
             ctx.ui.toast('已保存 ' + count + ' 个电台到本地混合歌单');
           }
         }

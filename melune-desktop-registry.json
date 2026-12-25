@@ -103,9 +103,14 @@
     },
     {
       "protocol": "melune-ext/v1",
+      "schemaVersion": 2,
+      "v2Capabilities": [
+        "audio.resolver",
+        "audio.diagnostics"
+      ],
       "id": "melune-lx-source-adapter",
       "name": "自定音源",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "platforms": [
         "android",
         "ios",
@@ -119,7 +124,7 @@
       "presentation": "page",
       "entrySurface": "library",
       "tagline": "纯空壳扩展协议适配层 · 跨平台曲目匹配 · 一键测试取链 · 零内置源",
-      "description": "纯空壳扩展脚本运行时（兼容标准 globalThis.lx v2 协议）：不内置、不分发任何第三方脚本或音频接口。v1.1.0 修复日志与加密接口，完整支持 md5/sha256/AES、异步初始化脚本、全平台曲目 ID 识别、跨平台搜索匹配缓存与一键测试取链诊断。",
+      "description": "纯空壳扩展脚本运行时（兼容标准 globalThis.lx v2 协议）：不内置、不分发任何第三方脚本或音频接口。v1.1.1 新增 schemaVersion 2 与 v2Capabilities 声明，完整兼容全端新一代扩展运行时，保留加密接口、全平台曲目 ID 识别、跨平台匹配缓存与一键测试取链诊断。",
       "entry": "index.js",
       "sha256": "1eee81538377a8e8d57f442133c740697f48707e7754f905ef50942217f8b2ed",
       "minAppVersion": "2.8.5-beta.2",
@@ -196,9 +201,19 @@
     },
     {
       "protocol": "melune-ext/v1",
+      "schemaVersion": 2,
+      "v2Capabilities": [
+        "workspace.home",
+        "workspace.library",
+        "workspace.playlist",
+        "workspace.search",
+        "workspace.hotSearch",
+        "workspace.profile",
+        "audio.resolver"
+      ],
       "id": "melune-radio-ambience",
       "name": "全球开源电台与白噪音",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "platforms": [
         "android",
         "ios",
@@ -211,10 +226,10 @@
       "featured": false,
       "presentation": "page",
       "entrySurface": "library",
-      "tagline": "全球免费开源网络电台（Lo-Fi / 白噪音 / 爵士 / 古典 / 华语 / 日音）一键直听",
-      "description": "接入完全开源免费的 Radio Browser 全球电台目录：免登录、零广告直听全球高质量网络音乐电台（Lo-Fi 专注、白噪音氛围、爵士、古典、日音与华语电台），支持直播流音源解析、过滤失效流与保存常听电台到本地混合歌单。",
+      "tagline": "全球免费开源网络电台（Lo-Fi / 白噪音 / 爵士 / 古典 / 华语 / 日音）一键直听 · 独立电台工作区",
+      "description": "接入完全开源免费的 Radio Browser 全球电台目录：免登录、零广告直听全球高质量网络音乐电台（Lo-Fi 专注、白噪音氛围、爵士、古典、日音与华语电台）。v1.1.0 升级支持独立电台工作区（主页频道、收藏电台曲库、分类频道直读、热门标签与实时直播电台检索），同时完全向下兼容 v2.9 面板与直播流解析。",
       "entry": "index.js",
-      "sha256": "a414fa3fefb85ed04a634cd4beb6c7155cfed026c5c3cded7e5b165abcd03c3d",
+      "sha256": "5e358ec50eb4eba0d00bd0afa5ea69c48553f3d9298f77f34ab618a55a253e0b",
       "minAppVersion": "2.8.0",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-radio-ambience",
       "permissions": [
