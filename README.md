@@ -1,15 +1,15 @@
 # 弥音 · MELUNE 官方纯净扩展源（`melune-ext/v1`）
 
 [![Protocol](https://img.shields.io/badge/Protocol-melune--ext%2Fv1-3456be)](melune-registry.json)
-[![Mobile Registry](https://img.shields.io/badge/Mobile-9%20Plugins-brightgreen)](melune-registry.json)
-[![Desktop Registry](https://img.shields.io/badge/Desktop-5%20Plugins-3456be)](melune-desktop-registry.json)
+[![Mobile Registry](https://img.shields.io/badge/Mobile-11%20Plugins-brightgreen)](melune-registry.json)
+[![Desktop Registry](https://img.shields.io/badge/Desktop-7%20Plugins-3456be)](melune-desktop-registry.json)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 本仓库是面向 **[弥音 · MELUNE](https://github.com/HaydenXue/puretone)** 的官方社区纯净扩展仓库。所有官方扩展均支持**独立热更新（OTA）**、强制 **SHA-256 完整性校验**、**专属 `.melune` 离线包导出/导入** 与隔离沙箱运行。
 
 > **双端自动分流**：
-> - **移动 / 平板 / 车机 / TV 端** 自动拉取 [`melune-registry.json`](melune-registry.json)（当前收录 **9 款**纯净工具、视觉与私有库扩展）。
-> - **Windows / macOS PC 桌面端** 自动拉取 [`melune-desktop-registry.json`](melune-desktop-registry.json)（当前收录 **5 款**桌面跨平台扩展；本地音乐与歌单迁移已内置于桌面原生工作台）。
+> - **移动 / 平板 / 车机 / TV 端** 自动拉取 [`melune-registry.json`](melune-registry.json)（当前收录 **11 款**纯净工具、歌词视觉、开源电台与私有库扩展）。
+> - **Windows / macOS PC 桌面端** 自动拉取 [`melune-desktop-registry.json`](melune-desktop-registry.json)（当前收录 **7 款**桌面跨平台扩展；本地音乐与歌单迁移已内置于桌面原生工作台）。
 
 > [!IMPORTANT]
 > **第三方插件独立免责声明**
@@ -18,18 +18,20 @@
 
 ---
 
-## 🧩 精选 9 款官方纯净扩展
+## 🧩 精选 11 款官方纯净扩展
 
 | 名称 | 插件 ID | 版本 | 适配平台 | 简介 |
 | :--- | :--- | :---: | :---: | :--- |
 | **弥音接力** | [`melune-connect`](plugins/melune-connect) | `v2.1.0` | 全平台 | 局域网跨端无缝接力（同 Wi-Fi 扫码直连、实时进度同步、本机无损曲库互享、**已装插件双向同步**与 WebDAV 档案合并） |
 | **弥音一起听** | [`melune-listen-together`](plugins/melune-listen-together) | `v1.0.0` | 全平台 | 众乐房一起听：封面流光液态玻璃房间、实时弹幕与酷狗概念版/EchoMusic 房号互通（按需选装） |
 | **私有媒体库** | [`melune-media-server`](plugins/melune-media-server) | `v1.0.0` | 全平台 | 原生接入自建 Navidrome / Subsonic / Jellyfin 私有无损音乐库，与硬件独占直通完美配合 |
-| **封面视界** | [`melune-folia`](plugins/melune-folia) | `v3.3.0` | 移动端 | 纯 GPU 120Hz 单画布 3D 封面流、蜂窝歌手墙与 StandBy 黑胶时钟屏保 |
-| **本地音乐** | [`melune-local-music`](plugins/melune-local-music) | `v2.6.0` | 移动端 | MediaStore + SAF 无损本地扫描播放、内嵌封面歌词解析、6 项排序与通话录音过滤 |
-| **歌词净化** | [`melune-lyric-cleaner`](plugins/melune-lyric-cleaner) | `v1.2.0` | 全平台 | 自动剔除歌词首尾制作人员、编曲制作信息与平台水印行，还原纯净逐字歌词 |
-| **听歌识曲** | [`melune-audio-match`](plugins/melune-audio-match) | `v2.0.1` | Android | 常驻可控声纹/哼唱识曲悬浮球与快捷入口 |
-| **歌单导入** | [`melune-playlist-import`](plugins/melune-playlist-import) | `v2.1.0` | 移动端 | 跨平台纯文本与链接歌单曲目清单迁入工具，支持预览勾选与分卷写入 |
+| **封面视界** | [`melune-folia`](plugins/melune-folia) | `v3.4.0` | 全平台 | 纯 GPU 120Hz 单画布重力 3D 封面流、双指缩放矩阵与 StandBy 黑胶时钟屏保 |
+| **本地音乐** | [`melune-local-music`](plugins/melune-local-music) | `v2.7.0` | 全平台 | MediaStore + SAF 无损本地扫描播放、专辑原曲目号排序、内嵌封面歌词解析与通话录音过滤 |
+| **歌词增强 · AMLL 与净化** | [`melune-lyric-cleaner`](plugins/melune-lyric-cleaner) | `v2.0.0` | 全平台 | 开源 MIT AMLL-TTML 逐字歌词增强、自动剔除歌词首尾制作人员与平台水印、日语假名罗马音补全 |
+| **超清母版封面** | [`melune-motion-cover`](plugins/melune-motion-cover) | `v1.0.0` | 全平台 | 公开 Apple iTunes 目录检索 1400×1400 / 3000×3000 无压缩母版封面与专辑发行元数据 |
+| **全球开源电台与白噪音** | [`melune-radio-ambience`](plugins/melune-radio-ambience) | `v1.0.0` | 全平台 | 接入开源 Radio Browser 全球电台目录（Lo-Fi / 白噪音 / 爵士 / 古典 / 华语 / 日音），免登录零广告直听 |
+| **听歌识曲** | [`melune-audio-match`](plugins/melune-audio-match) | `v2.0.1` | Android / 桌面 | 常驻可控声纹/哼唱识曲悬浮球与快捷入口 |
+| **歌单导入** | [`melune-playlist-import`](plugins/melune-playlist-import) | `v2.1.0` | 全平台 | 跨平台纯文本与公开链接歌单曲目清单迁入工具，支持预览勾选与分卷写入 |
 | **自定音源** | [`melune-lx-source-adapter`](plugins/melune-lx-source-adapter) | `v1.0.4` | 全平台 | 纯空壳 `globalThis.lx v2` 脚本协议兼容层（零内置源，支持单曲锁源与链接导入脚本一键热更新） |
 
 ---

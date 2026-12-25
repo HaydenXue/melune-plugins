@@ -3,9 +3,9 @@
   "id": "haydenxue-melune-desktop-plugins",
   "name": "弥音 · MELUNE PC 桌面官方扩展源",
   "maintainer": "Hayden Xue (@HaydenXue)",
-  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、弥音一起听、私有曲库 (Navidrome/Jellyfin/WebDAV)、歌词净化与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
+  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、弥音一起听、私有曲库 (Navidrome/Jellyfin/WebDAV)、歌词增强 (AMLL 与净化)、超清母版封面、全球开源电台与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
   "homepage": "https://github.com/HaydenXue/melune-plugins",
-  "updatedAt": "2026-12-24",
+  "updatedAt": "2026-12-25",
   "plugins": [
     {
       "protocol": "melune-ext/v1",
@@ -135,30 +135,96 @@
     {
       "protocol": "melune-ext/v1",
       "id": "melune-lyric-cleaner",
-      "name": "歌词净化",
-      "version": "1.2.0",
-      "author": "Hayden Xue (@HaydenXue)",
-      "license": "MIT",
-      "category": "lyrics",
-      "icon": "wand",
-      "featured": false,
-      "tagline": "自动剔除作词作曲与平台水印，还原纯净歌词",
-      "description": "自动清除歌词首尾的作词、作曲、编曲、混音与平台版权声明行，让歌词页更干净专注。",
-      "entry": "index.js",
-      "sha256": "fcb6fb22f9e0fa92385a91a8994bbf5915dd4567e7bb03c868d5eb099d6f8f7e",
-      "minAppVersion": "2.5.0",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lyric-cleaner",
-      "permissions": [
-        "storage",
-        "lyric.filter",
-        "ui.panel"
-      ],
+      "name": "歌词增强 · AMLL 与净化",
+      "version": "2.0.0",
       "platforms": [
         "android",
         "ios",
         "desktop"
       ],
+      "author": "Hayden Xue (@HaydenXue)",
+      "license": "MIT",
+      "category": "lyrics",
+      "icon": "wand",
+      "featured": true,
+      "presentation": "sheet",
+      "entrySurface": "none",
+      "tagline": "AMLL 开源逐字 TTML 歌词 · 智能剔除作词作曲与平台水印 · 日语罗马音补全",
+      "description": "集开源社区 AMLL TTML 逐字歌词增强、智能制作人员/平台水印净化与日语假名罗马音补全于一体的官方歌词引擎：优先拉取 GitHub MIT 开源 amll-ttml-db 人工校对逐字歌词与翻译，自动清除歌词首尾作词作曲、编曲、混音与平台版权声明行，并为缺少音译的日语歌词生成轻量罗马音。",
+      "entry": "index.js",
+      "sha256": "d8fef41761143f38140e92fea1c9cc4bb959697b56ae790bbd4682418439ef1c",
+      "minAppVersion": "2.5.0",
+      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lyric-cleaner",
+      "permissions": [
+        "storage",
+        "network",
+        "lyric.filter",
+        "ui.panel"
+      ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-lyric-cleaner/index.js"
+    },
+    {
+      "protocol": "melune-ext/v1",
+      "id": "melune-motion-cover",
+      "name": "超清母版封面",
+      "version": "1.0.0",
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
+      "author": "MELUNE Community",
+      "license": "MIT",
+      "category": "lyrics",
+      "icon": "sparkles",
+      "featured": false,
+      "presentation": "sheet",
+      "entrySurface": "none",
+      "tagline": "公开 Apple iTunes 目录匹配 3000×3000 无压缩母版封面与专辑发行元数据",
+      "description": "基于公开 Apple iTunes Search API，按当前正在播放曲目自动检索超清母版专辑封面（支持 1400×1400 与 3000×3000 无压缩原图直链、音乐流派与发行日期），支持港区/国区/日区/美区切换与一键复制原图链接。",
+      "entry": "index.js",
+      "sha256": "3055dae4d86c2cedd1330bead4b9e5fcf3f1b4141f06505850c3de99e6505e30",
+      "minAppVersion": "2.8.0",
+      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-motion-cover",
+      "permissions": [
+        "network",
+        "storage",
+        "player.control",
+        "ui.panel"
+      ],
+      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-motion-cover/index.js"
+    },
+    {
+      "protocol": "melune-ext/v1",
+      "id": "melune-radio-ambience",
+      "name": "全球开源电台与白噪音",
+      "version": "1.0.0",
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
+      "author": "MELUNE Community",
+      "license": "MIT",
+      "category": "utility",
+      "icon": "radio",
+      "featured": false,
+      "presentation": "page",
+      "entrySurface": "library",
+      "tagline": "全球免费开源网络电台（Lo-Fi / 白噪音 / 爵士 / 古典 / 华语 / 日音）一键直听",
+      "description": "接入完全开源免费的 Radio Browser 全球电台目录：免登录、零广告直听全球高质量网络音乐电台（Lo-Fi 专注、白噪音氛围、爵士、古典、日音与华语电台），支持按流派筛选、关键词搜索并保存常听电台到本地混合歌单。",
+      "entry": "index.js",
+      "sha256": "2a76bb41a7f16ceaa69358bc2b22e341970b6b854e59d7a29e22175be53612a5",
+      "minAppVersion": "2.8.0",
+      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-radio-ambience",
+      "permissions": [
+        "network",
+        "storage",
+        "player.control",
+        "local.playlist",
+        "ui.panel"
+      ],
+      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-radio-ambience/index.js"
     }
   ]
 }

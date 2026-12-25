@@ -1,0 +1,30 @@
+{
+  "protocol": "melune-ext/v1",
+  "id": "melune-motion-cover",
+  "name": "超清母版封面",
+  "version": "1.0.0",
+  "platforms": [
+    "android",
+    "ios",
+    "desktop"
+  ],
+  "author": "MELUNE Community",
+  "license": "MIT",
+  "category": "lyrics",
+  "icon": "sparkles",
+  "featured": false,
+  "presentation": "sheet",
+  "entrySurface": "none",
+  "tagline": "公开 Apple iTunes 目录匹配 3000×3000 无压缩母版封面与专辑发行元数据",
+  "description": "基于公开 Apple iTunes Search API，按当前正在播放曲目自动检索超清母版专辑封面（支持 1400×1400 与 3000×3000 无压缩原图直链、音乐流派与发行日期），支持港区/国区/日区/美区切换与一键复制原图链接。",
+  "entry": "index.js",
+  "sha256": "3055dae4d86c2cedd1330bead4b9e5fcf3f1b4141f06505850c3de99e6505e30",
+  "minAppVersion": "2.8.0",
+  "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-motion-cover",
+  "permissions": [
+    "network",
+    "storage",
+    "player.control",
+    "ui.panel"
+  ]
+}

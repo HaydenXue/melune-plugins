@@ -1,0 +1,31 @@
+{
+  "protocol": "melune-ext/v1",
+  "id": "melune-radio-ambience",
+  "name": "全球开源电台与白噪音",
+  "version": "1.0.0",
+  "platforms": [
+    "android",
+    "ios",
+    "desktop"
+  ],
+  "author": "MELUNE Community",
+  "license": "MIT",
+  "category": "utility",
+  "icon": "radio",
+  "featured": false,
+  "presentation": "page",
+  "entrySurface": "library",
+  "tagline": "全球免费开源网络电台（Lo-Fi / 白噪音 / 爵士 / 古典 / 华语 / 日音）一键直听",
+  "description": "接入完全开源免费的 Radio Browser 全球电台目录：免登录、零广告直听全球高质量网络音乐电台（Lo-Fi 专注、白噪音氛围、爵士、古典、日音与华语电台），支持按流派筛选、关键词搜索并保存常听电台到本地混合歌单。",
+  "entry": "index.js",
+  "sha256": "2a76bb41a7f16ceaa69358bc2b22e341970b6b854e59d7a29e22175be53612a5",
+  "minAppVersion": "2.8.0",
+  "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-radio-ambience",
+  "permissions": [
+    "network",
+    "storage",
+    "player.control",
+    "local.playlist",
+    "ui.panel"
+  ]
+}
