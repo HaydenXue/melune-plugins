@@ -3,9 +3,9 @@
   "id": "haydenxue-melune-desktop-plugins",
   "name": "弥音 · MELUNE PC 桌面官方扩展源",
   "maintainer": "Hayden Xue (@HaydenXue)",
-  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、弥音一起听、私有曲库 (Navidrome/Jellyfin/WebDAV)、歌词增强 (AMLL 与净化)、超清母版封面、全球开源电台与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
+  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、弥音一起听、私有曲库 (Navidrome/Jellyfin/WebDAV)、歌词增强 (AMLL 逐字与罗马音)、超清母版封面、全球开源电台与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
   "homepage": "https://github.com/HaydenXue/melune-plugins",
-  "updatedAt": "2026-12-25",
+  "updatedAt": "2026-12-26",
   "plugins": [
     {
       "protocol": "melune-ext/v1",
@@ -106,11 +106,12 @@
       "schemaVersion": 2,
       "v2Capabilities": [
         "audio.resolver",
-        "audio.diagnostics"
+        "audio.diagnostics",
+        "lyrics.provider"
       ],
       "id": "melune-lx-source-adapter",
       "name": "自定音源",
-      "version": "1.1.1",
+      "version": "2.0.0",
       "platforms": [
         "android",
         "ios",
@@ -123,11 +124,11 @@
       "featured": false,
       "presentation": "page",
       "entrySurface": "library",
-      "tagline": "纯空壳扩展协议适配层 · 跨平台曲目匹配 · 一键测试取链 · 零内置源",
-      "description": "纯空壳扩展脚本运行时（兼容标准 globalThis.lx v2 协议）：不内置、不分发任何第三方脚本或音频接口。v1.1.1 新增 schemaVersion 2 与 v2Capabilities 声明，完整兼容全端新一代扩展运行时，保留加密接口、全平台曲目 ID 识别、跨平台匹配缓存与一键测试取链诊断。",
+      "tagline": "纯空壳通用适配层 v2 · 兼容 LX v2 / MusicFree / HTTP API · 音轨与歌词双适配 · 零内置源",
+      "description": "纯空壳扩展运行时 v2.0.0：不内置、不分发任何第三方脚本或音频接口。全面升级三大协议兼容（LX-Music v2、MusicFree JS 插件沙箱、通用 HTTP 自定义 API JSON 规则），新增纯 JS RFC 1950/1951 zlib 解压、完整防盗链 headers 透传修复 403 播放失败，并原生接入弥音歌词瀑布流（ctx.registerLyricProvider）支持自定义源直出原词/译文/罗马音。",
       "entry": "index.js",
-      "sha256": "1eee81538377a8e8d57f442133c740697f48707e7754f905ef50942217f8b2ed",
-      "minAppVersion": "2.8.5-beta.2",
+      "sha256": "e245bd18a510ee3f992d8ffadc599491505f0818e811c79bb8be96977579261e",
+      "minAppVersion": "2.9.0-beta.3",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lx-source-adapter",
       "permissions": [
         "network",
@@ -140,8 +141,8 @@
     {
       "protocol": "melune-ext/v1",
       "id": "melune-lyric-cleaner",
-      "name": "歌词增强 · AMLL 与净化",
-      "version": "2.0.0",
+      "name": "歌词增强 · AMLL 逐字与罗马音",
+      "version": "2.1.0",
       "platforms": [
         "android",
         "ios",
@@ -154,10 +155,10 @@
       "featured": true,
       "presentation": "sheet",
       "entrySurface": "none",
-      "tagline": "AMLL 开源逐字 TTML 歌词 · 智能剔除作词作曲与平台水印 · 日语罗马音补全",
-      "description": "集开源社区 AMLL TTML 逐字歌词增强、智能制作人员/平台水印净化与日语假名罗马音补全于一体的官方歌词引擎：优先拉取 GitHub MIT 开源 amll-ttml-db 人工校对逐字歌词与翻译，自动清除歌词首尾作词作曲、编曲、混音与平台版权声明行，并为缺少音译的日语歌词生成轻量罗马音。",
+      "tagline": "AMLL 开源逐字 TTML 歌词 · 双语翻译与日语假名罗马音自动补全",
+      "description": "专注于开源 AMLL TTML 逐字歌词与日语罗马音的官方歌词增强引擎：当原歌词缺少逐字时间轴时，自动拉取 GitHub MIT 开源 amll-ttml-db 人工校对逐字歌词与双语翻译，并为缺少音译的日语假名歌词自动补全轻量罗马音。（首尾制作人员信息过滤已原生内置于弥音核心，本扩展不再重复拦截）",
       "entry": "index.js",
-      "sha256": "d8fef41761143f38140e92fea1c9cc4bb959697b56ae790bbd4682418439ef1c",
+      "sha256": "b473cebd246383ea07c7a95ea8450b147cfb4688dfbf7a52ee1d3f8b3ae4ad0c",
       "minAppVersion": "2.5.0",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lyric-cleaner",
       "permissions": [

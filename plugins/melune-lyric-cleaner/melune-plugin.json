@@ -1,8 +1,8 @@
 {
   "protocol": "melune-ext/v1",
   "id": "melune-lyric-cleaner",
-  "name": "歌词增强 · AMLL 与净化",
-  "version": "2.0.0",
+  "name": "歌词增强 · AMLL 逐字与罗马音",
+  "version": "2.1.0",
   "platforms": [
     "android",
     "ios",
@@ -15,10 +15,10 @@
   "featured": true,
   "presentation": "sheet",
   "entrySurface": "none",
-  "tagline": "AMLL 开源逐字 TTML 歌词 · 智能剔除作词作曲与平台水印 · 日语罗马音补全",
-  "description": "集开源社区 AMLL TTML 逐字歌词增强、智能制作人员/平台水印净化与日语假名罗马音补全于一体的官方歌词引擎：优先拉取 GitHub MIT 开源 amll-ttml-db 人工校对逐字歌词与翻译，自动清除歌词首尾作词作曲、编曲、混音与平台版权声明行，并为缺少音译的日语歌词生成轻量罗马音。",
+  "tagline": "AMLL 开源逐字 TTML 歌词 · 双语翻译与日语假名罗马音自动补全",
+  "description": "专注于开源 AMLL TTML 逐字歌词与日语罗马音的官方歌词增强引擎：当原歌词缺少逐字时间轴时，自动拉取 GitHub MIT 开源 amll-ttml-db 人工校对逐字歌词与双语翻译，并为缺少音译的日语假名歌词自动补全轻量罗马音。（首尾制作人员信息过滤已原生内置于弥音核心，本扩展不再重复拦截）",
   "entry": "index.js",
-  "sha256": "d8fef41761143f38140e92fea1c9cc4bb959697b56ae790bbd4682418439ef1c",
+  "sha256": "b473cebd246383ea07c7a95ea8450b147cfb4688dfbf7a52ee1d3f8b3ae4ad0c",
   "minAppVersion": "2.5.0",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lyric-cleaner",
   "permissions": [

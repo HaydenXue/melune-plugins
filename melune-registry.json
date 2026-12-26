@@ -5,7 +5,7 @@
   "maintainer": "Hayden Xue (@HaydenXue)",
   "description": "面向 MELUNE v2.5.0+（melune-ext/v1）的独立开源扩展仓库，全部插件均附带强制 SHA-256 校验。",
   "homepage": "https://github.com/HaydenXue/melune-plugins",
-  "updatedAt": "2026-12-25",
+  "updatedAt": "2026-12-26",
   "plugins": [
     {
       "protocol": "melune-ext/v1",
@@ -68,35 +68,6 @@
         "player.control"
       ],
       "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-connect/index.js"
-    },
-    {
-      "protocol": "melune-ext/v1",
-      "id": "melune-folia",
-      "name": "封面视界",
-      "version": "3.5.0",
-      "platforms": [
-        "android",
-        "ios",
-        "desktop"
-      ],
-      "author": "Hayden Xue (@HaydenXue)",
-      "license": "MIT",
-      "category": "lyrics",
-      "icon": "layout-grid",
-      "featured": true,
-      "presentation": "sheet",
-      "tagline": "Coda 镜面画廊 3D 封面流 · 重力倾斜滑动 · 双指缩放矩阵 · 黑胶时钟屏保",
-      "description": "v3.5.0 镜面画廊与重力倾斜滑动升级：3D 封面流默认启用日白夜黑跟随主题的 Coda 极简镜面画廊（可切换极光影院），新增重力倾斜滑动翻阅与三档灵敏度调节；保留 120Hz 零闪烁单画布渲染、双指缩放矩阵、竖版球面视界与黑胶时钟屏保。",
-      "entry": "index.js",
-      "sha256": "498ef537cb3d3de3d4163b67fb7e9e12c9979eced86e1160ced58e82697bd6a1",
-      "minAppVersion": "2.7.0-beta.3",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-folia",
-      "permissions": [
-        "storage",
-        "ui.panel",
-        "landscape.stage"
-      ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-folia/index.js"
     },
     {
       "protocol": "melune-ext/v1",
@@ -167,11 +138,12 @@
       "schemaVersion": 2,
       "v2Capabilities": [
         "audio.resolver",
-        "audio.diagnostics"
+        "audio.diagnostics",
+        "lyrics.provider"
       ],
       "id": "melune-lx-source-adapter",
       "name": "自定音源",
-      "version": "1.1.1",
+      "version": "2.0.0",
       "platforms": [
         "android",
         "ios",
@@ -184,11 +156,11 @@
       "featured": false,
       "presentation": "page",
       "entrySurface": "library",
-      "tagline": "纯空壳扩展协议适配层 · 跨平台曲目匹配 · 一键测试取链 · 零内置源",
-      "description": "纯空壳扩展脚本运行时（兼容标准 globalThis.lx v2 协议）：不内置、不分发任何第三方脚本或音频接口。v1.1.1 新增 schemaVersion 2 与 v2Capabilities 声明，完整兼容全端新一代扩展运行时，保留加密接口、全平台曲目 ID 识别、跨平台匹配缓存与一键测试取链诊断。",
+      "tagline": "纯空壳通用适配层 v2 · 兼容 LX v2 / MusicFree / HTTP API · 音轨与歌词双适配 · 零内置源",
+      "description": "纯空壳扩展运行时 v2.0.0：不内置、不分发任何第三方脚本或音频接口。全面升级三大协议兼容（LX-Music v2、MusicFree JS 插件沙箱、通用 HTTP 自定义 API JSON 规则），新增纯 JS RFC 1950/1951 zlib 解压、完整防盗链 headers 透传修复 403 播放失败，并原生接入弥音歌词瀑布流（ctx.registerLyricProvider）支持自定义源直出原词/译文/罗马音。",
       "entry": "index.js",
-      "sha256": "1eee81538377a8e8d57f442133c740697f48707e7754f905ef50942217f8b2ed",
-      "minAppVersion": "2.8.5-beta.2",
+      "sha256": "e245bd18a510ee3f992d8ffadc599491505f0818e811c79bb8be96977579261e",
+      "minAppVersion": "2.9.0-beta.3",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lx-source-adapter",
       "permissions": [
         "network",
@@ -201,8 +173,8 @@
     {
       "protocol": "melune-ext/v1",
       "id": "melune-lyric-cleaner",
-      "name": "歌词增强 · AMLL 与净化",
-      "version": "2.0.0",
+      "name": "歌词增强 · AMLL 逐字与罗马音",
+      "version": "2.1.0",
       "platforms": [
         "android",
         "ios",
@@ -215,10 +187,10 @@
       "featured": true,
       "presentation": "sheet",
       "entrySurface": "none",
-      "tagline": "AMLL 开源逐字 TTML 歌词 · 智能剔除作词作曲与平台水印 · 日语罗马音补全",
-      "description": "集开源社区 AMLL TTML 逐字歌词增强、智能制作人员/平台水印净化与日语假名罗马音补全于一体的官方歌词引擎：优先拉取 GitHub MIT 开源 amll-ttml-db 人工校对逐字歌词与翻译，自动清除歌词首尾作词作曲、编曲、混音与平台版权声明行，并为缺少音译的日语歌词生成轻量罗马音。",
+      "tagline": "AMLL 开源逐字 TTML 歌词 · 双语翻译与日语假名罗马音自动补全",
+      "description": "专注于开源 AMLL TTML 逐字歌词与日语罗马音的官方歌词增强引擎：当原歌词缺少逐字时间轴时，自动拉取 GitHub MIT 开源 amll-ttml-db 人工校对逐字歌词与双语翻译，并为缺少音译的日语假名歌词自动补全轻量罗马音。（首尾制作人员信息过滤已原生内置于弥音核心，本扩展不再重复拦截）",
       "entry": "index.js",
-      "sha256": "d8fef41761143f38140e92fea1c9cc4bb959697b56ae790bbd4682418439ef1c",
+      "sha256": "b473cebd246383ea07c7a95ea8450b147cfb4688dfbf7a52ee1d3f8b3ae4ad0c",
       "minAppVersion": "2.5.0",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lyric-cleaner",
       "permissions": [
@@ -296,17 +268,17 @@
       "protocol": "melune-ext/v1",
       "id": "melune-playlist-import",
       "name": "歌单导入",
-      "version": "2.1.0",
+      "version": "2.2.0",
       "author": "Hayden Xue (@HaydenXue)",
       "license": "MIT",
       "category": "utility",
       "icon": "playlist-add",
       "featured": false,
       "presentation": "page",
-      "tagline": "跨平台公开歌单迁入 · 支持 Spotify / Apple Music / 网易云 / QQ / 文本",
-      "description": "通用跨平台公开歌单迁入工作台：仅读取公开歌单与专辑的曲名/歌手元数据，支持 Spotify、Apple Music、网易云、QQ 音乐及纯文本清单；内置千首分页匹配、导入前勾选与低置信单首替换及超限分卷写入。",
+      "tagline": "跨平台公开歌单迁入 · 支持网易云 / QQ / 汽水短链 / Spotify / Apple Music / 文本",
+      "description": "通用跨平台公开歌单迁入工作台：仅读取公开歌单与专辑的曲名/歌手元数据，支持网易云、QQ 音乐、汽水音乐短链分享页、Spotify、Apple Music 及纯文本清单；内置千首分页匹配、导入前勾选与低置信单首替换及超限分卷写入。",
       "entry": "index.js",
-      "sha256": "a293f31e05989bdefdae05db2e157bfe9d6f5a759847ca0787eab664ef6d8316",
+      "sha256": "74ae82e5a8e6236fded9b1b21b55152adbffaf9b82b9d14b51133052b20236a0",
       "minAppVersion": "2.6.2",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-playlist-import",
       "permissions": [

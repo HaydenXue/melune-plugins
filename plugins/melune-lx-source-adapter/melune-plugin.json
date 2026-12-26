@@ -3,11 +3,12 @@
   "schemaVersion": 2,
   "v2Capabilities": [
     "audio.resolver",
-    "audio.diagnostics"
+    "audio.diagnostics",
+    "lyrics.provider"
   ],
   "id": "melune-lx-source-adapter",
   "name": "自定音源",
-  "version": "1.1.1",
+  "version": "2.0.0",
   "platforms": [
     "android",
     "ios",
@@ -20,11 +21,11 @@
   "featured": false,
   "presentation": "page",
   "entrySurface": "library",
-  "tagline": "纯空壳扩展协议适配层 · 跨平台曲目匹配 · 一键测试取链 · 零内置源",
-  "description": "纯空壳扩展脚本运行时（兼容标准 globalThis.lx v2 协议）：不内置、不分发任何第三方脚本或音频接口。v1.1.1 新增 schemaVersion 2 与 v2Capabilities 声明，完整兼容全端新一代扩展运行时，保留加密接口、全平台曲目 ID 识别、跨平台匹配缓存与一键测试取链诊断。",
+  "tagline": "纯空壳通用适配层 v2 · 兼容 LX v2 / MusicFree / HTTP API · 音轨与歌词双适配 · 零内置源",
+  "description": "纯空壳扩展运行时 v2.0.0：不内置、不分发任何第三方脚本或音频接口。全面升级三大协议兼容（LX-Music v2、MusicFree JS 插件沙箱、通用 HTTP 自定义 API JSON 规则），新增纯 JS RFC 1950/1951 zlib 解压、完整防盗链 headers 透传修复 403 播放失败，并原生接入弥音歌词瀑布流（ctx.registerLyricProvider）支持自定义源直出原词/译文/罗马音。",
   "entry": "index.js",
-  "sha256": "1eee81538377a8e8d57f442133c740697f48707e7754f905ef50942217f8b2ed",
-  "minAppVersion": "2.8.5-beta.2",
+  "sha256": "e245bd18a510ee3f992d8ffadc599491505f0818e811c79bb8be96977579261e",
+  "minAppVersion": "2.9.0-beta.3",
   "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lx-source-adapter",
   "permissions": [
     "network",

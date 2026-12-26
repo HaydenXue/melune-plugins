@@ -120,7 +120,7 @@ const desktopRegistry = {
   id: 'haydenxue-melune-desktop-plugins',
   name: '弥音 · MELUNE PC 桌面官方扩展源',
   maintainer: 'Hayden Xue (@HaydenXue)',
-  description: '面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、弥音一起听、私有曲库 (Navidrome/Jellyfin/WebDAV)、歌词增强 (AMLL 与净化)、超清母版封面、全球开源电台与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。',
+  description: '面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、弥音一起听、私有曲库 (Navidrome/Jellyfin/WebDAV)、歌词增强 (AMLL 逐字与罗马音)、超清母版封面、全球开源电台与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。',
   homepage: 'https://github.com/HaydenXue/melune-plugins',
   updatedAt: new Date().toISOString().slice(0, 10),
   plugins: desktopPlugins,

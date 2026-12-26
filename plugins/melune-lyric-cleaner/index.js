@@ -1,5 +1,6 @@
-// melune-lyric-cleaner v2.0.0 (melune-ext/v1, strict ES2019)
-// Official Lyric Enhancer: MIT open-source AMLL TTML word-by-word lyrics + metadata/watermark cleaner + Kana-to-Romaji helper.
+// melune-lyric-cleaner v2.1.0 (melune-ext/v1, strict ES2019)
+// Official Lyric Enhancer: MIT open-source AMLL TTML word-by-word lyrics + Kana-to-Romaji helper.
+// Credit/staff-line filtering is handled natively by MELUNE core (filterLyricCredits).
 // Strictly ES2019: zero optional chaining, zero nullish coalescing, zero Unicode property escapes.
 
 module.exports = defineMelunePlugin({
@@ -7,14 +8,6 @@ module.exports = defineMelunePlugin({
     var CONFIG_KEY = 'config.v1';
     var DEFAULT_MIRROR = 'https://cdn.jsdelivr.net/gh/Steve-xmh/amll-ttml-db@main/ncm-lyrics';
     var FALLBACK_MIRROR = 'https://raw.githubusercontent.com/Steve-xmh/amll-ttml-db/main/ncm-lyrics';
-
-    var STANDARD_META_RE =
-      /^(?:作词|填词|词|作曲|谱曲|曲|编曲|制作人?|监制|出品人?|联合出品|发行|策划|统筹|录音师?|混音师?|母带(?:后期|工程|处理)?|和声(?:编写)?|吉他|贝斯|鼓|弦乐|钢琴|键盘|笛子|古筝|版权|OP|SP|Lyrics?\s*by|Lyricist|Composed?\s*by|Composer|Arranged?\s*by|Arranger|Produced?\s*by|Producer|Mixed?\s*by|Mastered?\s*by|Copyright)\s*[:：\-]/i;
-
-    var PLATFORM_WATERMARK_RE =
-      /(?:酷狗音乐|QQ音乐|网易云音乐|汽水音乐|腾讯音乐人|未经著作权人许可|不得翻唱|翻录或使用|商业用途)/i;
-
-    var AGGRESSIVE_EXTRA_RE = /^(?:演唱|歌手|原唱|翻唱|专辑|LRC|KRC|鸣谢|特别鸣谢)\s*[:：]/i;
 
     var KANA_DIGRAPH = {
       きゃ: 'kya', きゅ: 'kyu', きょ: 'kyo', しゃ: 'sha', しゅ: 'shu', しょ: 'sho',
@@ -55,17 +48,21 @@ module.exports = defineMelunePlugin({
     };
 
     var DEFAULT_CONFIG = {
-      enabled: true,
-      aggressive: false,
-      totalCleaned: 0,
       enableAmllFetch: true,
       autoRomaji: true,
       mirrorBase: DEFAULT_MIRROR,
-      amllHits: 0
+      amllHits: 0,
+      romajiHits: 0
     };
 
     var saved = await ctx.storage.get(CONFIG_KEY, null);
-    var config = Object.assign({}, DEFAULT_CONFIG, saved || {});
+    var config = {
+      enableAmllFetch: saved && typeof saved.enableAmllFetch === 'boolean' ? saved.enableAmllFetch : DEFAULT_CONFIG.enableAmllFetch,
+      autoRomaji: saved && typeof saved.autoRomaji === 'boolean' ? saved.autoRomaji : DEFAULT_CONFIG.autoRomaji,
+      mirrorBase: saved && saved.mirrorBase ? String(saved.mirrorBase) : DEFAULT_CONFIG.mirrorBase,
+      amllHits: saved && Number(saved.amllHits) > 0 ? Number(saved.amllHits) : 0,
+      romajiHits: saved && Number(saved.romajiHits) > 0 ? Number(saved.romajiHits) : 0
+    };
     var lastHitSong = '';
     var ttmlCache = new Map();
 
@@ -215,17 +212,6 @@ module.exports = defineMelunePlugin({
       return hasKana ? out.replace(/\s+/g, ' ').trim() : '';
     }
 
-    function isMetadataLine(text, lineIndex, totalLines) {
-      var clean = String(text || '').trim();
-      if (!clean) return false;
-      if (PLATFORM_WATERMARK_RE.test(clean)) return true;
-      var nearBoundary = lineIndex < 14 || lineIndex >= Math.max(0, totalLines - 6);
-      if (!nearBoundary) return false;
-      if (STANDARD_META_RE.test(clean)) return true;
-      if (config.aggressive && AGGRESSIVE_EXTRA_RE.test(clean)) return true;
-      return false;
-    }
-
     function extractDirectNcmId(song) {
       if (!song) return '';
       if (song.sourcePlatform === 'netease' && song.extra && /^\d+$/.test(String(song.extra.trackId || ''))) {
@@ -324,6 +310,10 @@ module.exports = defineMelunePlugin({
     }
 
     ctx.registerLyricFilter(async function (parsed, song) {
+      if (!config.enableAmllFetch && !config.autoRomaji) {
+        return parsed;
+      }
+
       var base = parsed;
       var alreadyWordSynced = Boolean(
         base &&
@@ -344,20 +334,18 @@ module.exports = defineMelunePlugin({
       }
 
       var lines = base.lines;
-      var total = lines.length;
       var nextLines = [];
-      var removed = 0;
+      var romajiAdded = false;
 
-      for (var i = 0; i < total; i += 1) {
+      for (var i = 0; i < lines.length; i += 1) {
         var line = lines[i];
-        if (config.enabled && total >= 4 && isMetadataLine(line && line.text, i, total)) {
-          removed += 1;
-          continue;
-        }
         var roma = line && line.romanization;
         if (config.autoRomaji && !roma && line && /[\u3040-\u30ff]/.test(String(line.text || ''))) {
           var gen = kanaToRomaji(line.text);
-          if (gen) roma = gen;
+          if (gen) {
+            roma = gen;
+            romajiAdded = true;
+          }
         }
         if (roma !== (line && line.romanization)) {
           nextLines.push(Object.assign({}, line, { romanization: roma }));
@@ -366,13 +354,8 @@ module.exports = defineMelunePlugin({
         }
       }
 
-      if (nextLines.length === 0) {
-        nextLines = lines;
-        removed = 0;
-      }
-
-      if (removed > 0) {
-        config.totalCleaned = (Number(config.totalCleaned) || 0) + removed;
+      if (romajiAdded) {
+        config.romajiHits = (Number(config.romajiHits) || 0) + 1;
         void saveConfig();
         ctx.ui.refreshPanel();
       }
@@ -391,15 +374,15 @@ module.exports = defineMelunePlugin({
     });
 
     ctx.registerPanel({
-      title: '歌词增强 · AMLL 与净化',
+      title: '歌词增强 · AMLL 逐字与罗马音',
       getBadge: function () {
-        if (!config.enabled && !config.enableAmllFetch && !config.autoRomaji) {
+        if (!config.enableAmllFetch && !config.autoRomaji) {
           return { text: '已关闭', tone: 'muted' };
         }
         var hits = Number(config.amllHits || 0);
-        var cleaned = Number(config.totalCleaned || 0);
+        var romaHits = Number(config.romajiHits || 0);
         if (hits > 0) return { text: 'AMLL ' + hits + ' 首', tone: 'success' };
-        if (cleaned > 0) return { text: '已净化 ' + cleaned + ' 句', tone: 'success' };
+        if (romaHits > 0) return { text: '罗马音 ' + romaHits + ' 首', tone: 'success' };
         return { text: '增强运行中', tone: 'accent' };
       },
 
@@ -411,8 +394,8 @@ module.exports = defineMelunePlugin({
             columns: 3,
             items: [
               { label: 'AMLL 逐字命中', value: String(config.amllHits || 0) + ' 首', accent: true },
-              { label: '累计净化冗余行', value: String(config.totalCleaned || 0) + ' 行' },
-              { label: '净化强度', value: config.aggressive ? '深度过滤' : '标准过滤' }
+              { label: '罗马音补全', value: String(config.romajiHits || 0) + ' 首' },
+              { label: '词库线路', value: isGithubRaw ? 'GitHub Raw' : 'jsDelivr CDN' }
             ]
           }
         ];
@@ -436,22 +419,6 @@ module.exports = defineMelunePlugin({
           },
           {
             type: 'toggle',
-            id: 'enabled',
-            label: '启用歌词首尾信息与水印净化',
-            sub: '自动剔除作词、作曲、编曲、混音、录音及平台版权声明行',
-            value: Boolean(config.enabled),
-            action: 'toggle'
-          },
-          {
-            type: 'toggle',
-            id: 'aggressive',
-            label: '深度过滤模式',
-            sub: '额外清理首尾的「演唱/专辑/原唱/鸣谢」等前缀标签行',
-            value: Boolean(config.aggressive),
-            action: 'toggle'
-          },
-          {
-            type: 'toggle',
             id: 'autoRomaji',
             label: '日语假名自动补全罗马音',
             sub: '原歌词缺少音译时自动为平假名/片假名生成轻量罗马音',
@@ -462,10 +429,10 @@ module.exports = defineMelunePlugin({
 
         return {
           displayMode: 'sheet',
-          subtitle: '实时作用于歌词渲染链：AMLL TTML 逐字增强 · 元数据净化 · 日语罗马音。',
+          subtitle: '实时作用于歌词渲染链：AMLL TTML 逐字增强 · 日语罗马音补全（作词作曲等制作信息过滤已内置于弥音播放器）。',
           sections: [
             {
-              title: '歌词增强与净化开关',
+              title: '歌词增强开关',
               blocks: blocks
             },
             {
@@ -512,7 +479,7 @@ module.exports = defineMelunePlugin({
       },
 
       async onAction(action, payload) {
-        if (action === 'toggle' && payload && payload.id) {
+        if (action === 'toggle' && payload && (payload.id === 'enableAmllFetch' || payload.id === 'autoRomaji')) {
           var next = {};
           next[payload.id] = Boolean(payload.value);
           config = Object.assign({}, config, next);

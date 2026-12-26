@@ -141,6 +141,362 @@ module.exports = defineMelunePlugin({
       };
     }
 
+    function detectCustomScriptKind(rawCode) {
+      var trimmed = String(rawCode || '').replace(/^\uFEFF/, '').trim();
+      if (!trimmed) return 'lx';
+      if (trimmed.charAt(0) === '{' && trimmed.charAt(trimmed.length - 1) === '}') {
+        try {
+          var obj = JSON.parse(trimmed);
+          if (obj && typeof obj === 'object' && (obj.type === 'http-api' || typeof obj.urlTemplate === 'string')) {
+            return 'http-api';
+          }
+        } catch (_e) {
+          // not JSON
+        }
+      }
+      var hasLxHint =
+        /\bglobalThis\.lx\b|\bwindow\.lx\b|\blx\.on\s*\(|\blx\.send\s*\(|EVENT_NAMES\.request/.test(trimmed);
+      var hasMfHint =
+        /\bmodule\.exports\b|\bexports\./.test(trimmed) &&
+        (/\bgetMediaSource\b/.test(trimmed) || /\bplatform\s*:/.test(trimmed) || /\bgetLyric\b/.test(trimmed));
+      if (hasMfHint && !hasLxHint) return 'musicfree';
+      return 'lx';
+    }
+
+    function normalizeMediaHeaders(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+      var out = {};
+      var count = 0;
+      var keys = Object.keys(raw);
+      for (var i = 0; i < keys.length; i += 1) {
+        var k = String(keys[i] || '').trim();
+        var v = raw[keys[i]];
+        if (!k || v === undefined || v === null) continue;
+        var sv = String(v).trim();
+        if (!sv) continue;
+        out[k] = sv;
+        count += 1;
+      }
+      return count > 0 ? out : undefined;
+    }
+
+    function extractResolvedMediaPayload(result) {
+      if (!result) return null;
+      if (typeof result === 'object') {
+        var ekey =
+          typeof result.ekey === 'string'
+            ? result.ekey.trim()
+            : typeof result.eKey === 'string'
+              ? result.eKey.trim()
+              : '';
+        if (ekey.length > 0 || result.encrypted === true || result.protectedStream === true) {
+          return null;
+        }
+      }
+      var url =
+        typeof result === 'string'
+          ? result.trim()
+          : String((result && (result.url || result.src || result.playUrl)) || '').trim();
+      if (!/^https?:\/\//i.test(url)) return null;
+      if (/\.(?:mflac0?|mgg[01]?|mmp[34]|qmc(?:flac|ogg|[023])|kgm|kgg|vpr|ncm)(?:[?#]|$)/i.test(url)) {
+        return null;
+      }
+      var hdrs = null;
+      if (result && typeof result === 'object') {
+        hdrs = normalizeMediaHeaders(result.headers || result.header) || {};
+        if (result.referer && !hasHeader(hdrs, 'referer')) hdrs.Referer = String(result.referer).trim();
+        if (result.userAgent && !hasHeader(hdrs, 'user-agent')) hdrs['User-Agent'] = String(result.userAgent).trim();
+        if (result.cookie && !hasHeader(hdrs, 'cookie')) hdrs.Cookie = String(result.cookie).trim();
+        if (Object.keys(hdrs).length === 0) hdrs = undefined;
+      }
+      return { url: url, headers: hdrs };
+    }
+
+    function normalizePluginLyricResult(raw, sourceLabel) {
+      if (!raw) return null;
+      if (typeof raw === 'string') {
+        var text = raw.trim();
+        return text ? { lyric: text, sourceLabel: sourceLabel } : null;
+      }
+      if (typeof raw !== 'object') return null;
+      var lyric = String(raw.lyric || raw.rawLrc || raw.lrc || raw.lxlyric || '').trim();
+      var tlyric = String(raw.tlyric || raw.translation || raw.tlrc || '').trim();
+      var rlyric = String(raw.rlyric || raw.roma || raw.rlrc || '').trim();
+      var crlyric = String(raw.crlyric || raw.lxlyric || '').trim();
+      if (!lyric && !crlyric) return null;
+      return {
+        lyric: lyric || crlyric,
+        tlyric: tlyric || undefined,
+        rlyric: rlyric || undefined,
+        crlyric: crlyric || undefined,
+        sourceLabel: String(raw.sourceLabel || sourceLabel || '自定音源'),
+      };
+    }
+
+    function readJsonPath(obj, pathStr) {
+      var p = String(pathStr || '').trim();
+      if (!p) return obj;
+      var cur = obj;
+      var segs = p.split('.');
+      for (var i = 0; i < segs.length; i += 1) {
+        if (cur === null || cur === undefined) return undefined;
+        var key = segs[i];
+        if (!key) continue;
+        cur = cur[key];
+      }
+      return cur;
+    }
+
+    // ---- Pure-JS RFC 1950 / RFC 1951 Inflate & Stored Deflate (ES2019 safe) ----
+    var INFLATE_LEN_BASE = [
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+      35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+    ];
+    var INFLATE_LEN_EXTRA = [
+      0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+      3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+    ];
+    var INFLATE_DIST_BASE = [
+      1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+      257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+    ];
+    var INFLATE_DIST_EXTRA = [
+      0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+      7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+    ];
+    var INFLATE_CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+    function buildHuffmanTree(lengths) {
+      var maxLen = 0;
+      var i;
+      for (i = 0; i < lengths.length; i += 1) {
+        if (lengths[i] > maxLen) maxLen = lengths[i];
+      }
+      if (maxLen === 0) return { counts: [0], symbols: [], maxLen: 0 };
+      var counts = new Int32Array(maxLen + 1);
+      for (i = 0; i < lengths.length; i += 1) {
+        if (lengths[i] > 0) counts[lengths[i]] += 1;
+      }
+      var offsets = new Int32Array(maxLen + 1);
+      var total = 0;
+      for (var bits = 1; bits <= maxLen; bits += 1) {
+        offsets[bits] = total;
+        total += counts[bits];
+      }
+      var symbols = new Int32Array(total);
+      for (i = 0; i < lengths.length; i += 1) {
+        var l = lengths[i];
+        if (l > 0) {
+          symbols[offsets[l]] = i;
+          offsets[l] += 1;
+        }
+      }
+      return { counts: counts, symbols: symbols, maxLen: maxLen };
+    }
+
+    var FIXED_LIT_TREE = (function () {
+      var lens = new Uint8Array(288);
+      var i;
+      for (i = 0; i <= 143; i += 1) lens[i] = 8;
+      for (i = 144; i <= 255; i += 1) lens[i] = 9;
+      for (i = 256; i <= 279; i += 1) lens[i] = 7;
+      for (i = 280; i <= 287; i += 1) lens[i] = 8;
+      return buildHuffmanTree(lens);
+    })();
+
+    var FIXED_DIST_TREE = (function () {
+      var lens = new Uint8Array(32);
+      for (var i = 0; i < 32; i += 1) lens[i] = 5;
+      return buildHuffmanTree(lens);
+    })();
+
+    function pureInflateRaw(bytes, startOffset) {
+      var pos = startOffset || 0;
+      var bitBuf = 0;
+      var bitCnt = 0;
+      var out = [];
+
+      function readBits(n) {
+        while (bitCnt < n) {
+          if (pos >= bytes.length) throw new Error('Unexpected EOF in DEFLATE stream');
+          bitBuf |= bytes[pos++] << bitCnt;
+          bitCnt += 8;
+        }
+        var val = bitBuf & ((1 << n) - 1);
+        bitBuf >>>= n;
+        bitCnt -= n;
+        return val;
+      }
+
+      function alignByte() {
+        bitBuf = 0;
+        bitCnt = 0;
+      }
+
+      function decodeSym(tree) {
+        var code = 0;
+        var first = 0;
+        var index = 0;
+        for (var len = 1; len <= tree.maxLen; len += 1) {
+          code |= readBits(1);
+          var count = tree.counts[len];
+          if (code - count < first) {
+            return tree.symbols[index + (code - first)];
+          }
+          index += count;
+          first = (first + count) << 1;
+          code <<= 1;
+        }
+        throw new Error('Invalid Huffman symbol in DEFLATE stream');
+      }
+
+      var bfinal = 0;
+      while (!bfinal) {
+        bfinal = readBits(1);
+        var btype = readBits(2);
+        if (btype === 0) {
+          alignByte();
+          if (pos + 4 > bytes.length) throw new Error('Truncated stored DEFLATE block');
+          var len = bytes[pos] | (bytes[pos + 1] << 8);
+          var nlen = bytes[pos + 2] | (bytes[pos + 3] << 8);
+          pos += 4;
+          if ((len ^ 0xffff) !== nlen) throw new Error('Corrupt stored DEFLATE block length');
+          if (pos + len > bytes.length) throw new Error('Truncated stored DEFLATE payload');
+          for (var si = 0; si < len; si += 1) {
+            out.push(bytes[pos++]);
+          }
+        } else if (btype === 1 || btype === 2) {
+          var litTree = FIXED_LIT_TREE;
+          var distTree = FIXED_DIST_TREE;
+          if (btype === 2) {
+            var hlit = readBits(5) + 257;
+            var hdist = readBits(5) + 1;
+            var hclen = readBits(4) + 4;
+            var clLens = new Uint8Array(19);
+            for (var ci = 0; ci < hclen; ci += 1) {
+              clLens[INFLATE_CL_ORDER[ci]] = readBits(3);
+            }
+            var clTree = buildHuffmanTree(clLens);
+            var totalLens = hlit + hdist;
+            var allLens = new Uint8Array(totalLens);
+            var idx = 0;
+            while (idx < totalLens) {
+              var sym = decodeSym(clTree);
+              if (sym < 16) {
+                allLens[idx++] = sym;
+              } else if (sym === 16) {
+                if (idx === 0) throw new Error('Invalid repeat in DEFLATE header');
+                var rep16 = readBits(2) + 3;
+                var prev = allLens[idx - 1];
+                for (var r16 = 0; r16 < rep16 && idx < totalLens; r16 += 1) allLens[idx++] = prev;
+              } else if (sym === 17) {
+                var rep17 = readBits(3) + 3;
+                for (var r17 = 0; r17 < rep17 && idx < totalLens; r17 += 1) allLens[idx++] = 0;
+              } else if (sym === 18) {
+                var rep18 = readBits(7) + 11;
+                for (var r18 = 0; r18 < rep18 && idx < totalLens; r18 += 1) allLens[idx++] = 0;
+              } else {
+                throw new Error('Invalid code length symbol: ' + sym);
+              }
+            }
+            litTree = buildHuffmanTree(allLens.subarray(0, hlit));
+            distTree = buildHuffmanTree(allLens.subarray(hlit, totalLens));
+          }
+
+          while (true) {
+            var codeSym = decodeSym(litTree);
+            if (codeSym < 256) {
+              out.push(codeSym);
+            } else if (codeSym === 256) {
+              break;
+            } else if (codeSym <= 285) {
+              var lIdx = codeSym - 257;
+              var copyLen = INFLATE_LEN_BASE[lIdx] + (INFLATE_LEN_EXTRA[lIdx] ? readBits(INFLATE_LEN_EXTRA[lIdx]) : 0);
+              var dSym = decodeSym(distTree);
+              if (dSym > 29) throw new Error('Invalid distance symbol');
+              var dist = INFLATE_DIST_BASE[dSym] + (INFLATE_DIST_EXTRA[dSym] ? readBits(INFLATE_DIST_EXTRA[dSym]) : 0);
+              if (dist > out.length) throw new Error('Invalid back-reference distance');
+              for (var k = 0; k < copyLen; k += 1) {
+                out.push(out[out.length - dist]);
+              }
+            } else {
+              throw new Error('Invalid literal/length symbol: ' + codeSym);
+            }
+          }
+        } else {
+          throw new Error('Invalid DEFLATE block type: ' + btype);
+        }
+      }
+      return new Uint8Array(out);
+    }
+
+    function pureInflateBytes(inputBytes, rawMode) {
+      var bytes = inputBytes instanceof Uint8Array ? inputBytes : new Uint8Array(inputBytes || 0);
+      if (bytes.length === 0) return new Uint8Array(0);
+      if (rawMode) {
+        return pureInflateRaw(bytes, 0);
+      }
+      // GZIP (RFC 1952)
+      if (bytes.length >= 10 && bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 8) {
+        var flg = bytes[3];
+        var off = 10;
+        if (flg & 4) {
+          var xlen = bytes[off] | (bytes[off + 1] << 8);
+          off += 2 + xlen;
+        }
+        if (flg & 8) {
+          while (off < bytes.length && bytes[off] !== 0) off += 1;
+          off += 1;
+        }
+        if (flg & 16) {
+          while (off < bytes.length && bytes[off] !== 0) off += 1;
+          off += 1;
+        }
+        if (flg & 2) off += 2;
+        return pureInflateRaw(bytes, off);
+      }
+      // ZLIB (RFC 1950)
+      if (
+        bytes.length >= 6 &&
+        (bytes[0] & 0x0f) === 8 &&
+        (bytes[0] >> 4) <= 7 &&
+        (((bytes[0] << 8) | bytes[1]) % 31 === 0)
+      ) {
+        var zOff = (bytes[1] & 0x20) ? 6 : 2;
+        return pureInflateRaw(bytes, zOff);
+      }
+      return pureInflateRaw(bytes, 0);
+    }
+
+    function pureDeflateStoredBytes(inputBytes) {
+      var bytes = inputBytes instanceof Uint8Array ? inputBytes : new Uint8Array(inputBytes || 0);
+      var out = [0x78, 0x01]; // zlib CMF/FLG (no compression level)
+      var offset = 0;
+      var s1 = 1;
+      var s2 = 0;
+      for (var i = 0; i < bytes.length; i += 1) {
+        s1 = (s1 + bytes[i]) % 65521;
+        s2 = (s2 + s1) % 65521;
+      }
+      if (bytes.length === 0) {
+        out.push(0x01, 0x00, 0x00, 0xff, 0xff);
+      } else {
+        while (offset < bytes.length) {
+          var chunk = Math.min(65535, bytes.length - offset);
+          var isLast = offset + chunk >= bytes.length ? 1 : 0;
+          var nlen = chunk ^ 0xffff;
+          out.push(isLast, chunk & 0xff, (chunk >> 8) & 0xff, nlen & 0xff, (nlen >> 8) & 0xff);
+          for (var j = 0; j < chunk; j += 1) {
+            out.push(bytes[offset + j]);
+          }
+          offset += chunk;
+        }
+      }
+      var adler = ((s2 << 16) | s1) >>> 0;
+      out.push((adler >>> 24) & 0xff, (adler >>> 16) & 0xff, (adler >>> 8) & 0xff, adler & 0xff);
+      return new Uint8Array(out);
+    }
+
     // ---- Pure-JS Buffer & Encoding Polyfill (ES2019 safe) ----
     var BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
     var BASE64_LOOKUP = (function () {
@@ -1122,10 +1478,29 @@ module.exports = defineMelunePlugin({
           },
           zlib: {
             inflate: function (buf) {
-              return Promise.resolve(bufferUtil.from(buf));
+              try {
+                var u8 = buf instanceof Uint8Array ? buf : bufferUtil.from(buf);
+                return Promise.resolve(wrapBuffer(pureInflateBytes(u8, false)));
+              } catch (err) {
+                safeLog('warn', '[LX:' + scriptRecord.name + '] zlib.inflate fallback: ' + (err && err.message ? err.message : String(err)));
+                return Promise.resolve(bufferUtil.from(buf));
+              }
+            },
+            inflateRaw: function (buf) {
+              try {
+                var u8 = buf instanceof Uint8Array ? buf : bufferUtil.from(buf);
+                return Promise.resolve(wrapBuffer(pureInflateBytes(u8, true)));
+              } catch (_err) {
+                return Promise.resolve(bufferUtil.from(buf));
+              }
             },
             deflate: function (buf) {
-              return Promise.resolve(bufferUtil.from(buf));
+              try {
+                var u8 = buf instanceof Uint8Array ? buf : bufferUtil.from(buf);
+                return Promise.resolve(wrapBuffer(pureDeflateStoredBytes(u8)));
+              } catch (_err) {
+                return Promise.resolve(bufferUtil.from(buf));
+              }
             },
           },
         },
@@ -1256,6 +1631,7 @@ module.exports = defineMelunePlugin({
       }
 
       return {
+        kind: 'lx',
         record: scriptRecord,
         get status() {
           return Boolean(!lastError && typeof handlers[EVENT_NAMES.request] === 'function');
@@ -1316,7 +1692,7 @@ module.exports = defineMelunePlugin({
             await this.waitForInited(ASYNC_INIT_TIMEOUT_MS);
           }
           var fn = handlers[EVENT_NAMES.request];
-          if (typeof fn !== 'function') return '';
+          if (typeof fn !== 'function') return null;
           var result;
           try {
             result = await fn({
@@ -1331,34 +1707,564 @@ module.exports = defineMelunePlugin({
             var msg = err && err.message ? err.message : String(err || '脚本返回异常');
             lastRequestError = msg;
             safeLog('warn', '[LX:' + scriptRecord.name + '] requestMusicUrl(' + source + '/' + lxQuality + ') failed: ' + msg);
-            return '';
+            return null;
           }
-          if (!result) return '';
-          if (typeof result === 'object') {
-            // Reject DRM-encrypted payloads carrying `ekey` so standard players
-            // never attempt to play raw encrypted streams and can fall through to playable FLAC/320k.
-            var ekey =
-              typeof result.ekey === 'string'
-                ? result.ekey.trim()
-                : typeof result.eKey === 'string'
-                  ? result.eKey.trim()
-                  : '';
-            if (ekey.length > 0 || result.encrypted === true || result.protectedStream === true) {
-              return '';
-            }
-          }
-          var url =
-            typeof result === 'string'
-              ? result.trim()
-              : String((result && result.url) || '').trim();
-          if (!/^https?:\/\//i.test(url)) return '';
-          if (/\.(?:mflac0?|mgg[01]?|mmp[34]|qmc(?:flac|ogg|[023])|kgm|kgg|vpr|ncm)(?:[?#]|$)/i.test(url)) {
-            return '';
-          }
+          var payload = extractResolvedMediaPayload(result);
+          if (!payload) return null;
           lastRequestError = '';
-          return url;
+          return payload;
+        },
+        requestLyric: async function (source, musicInfo) {
+          if (!initedReceived && !lastError) {
+            await this.waitForInited(ASYNC_INIT_TIMEOUT_MS);
+          }
+          var fn = handlers[EVENT_NAMES.request];
+          if (typeof fn !== 'function') return null;
+          var srcCfg = (initedInfo.sources && initedInfo.sources[source]) || null;
+          if (srcCfg && Array.isArray(srcCfg.actions) && srcCfg.actions.indexOf('lyric') < 0) {
+            return null;
+          }
+          try {
+            var res = await fn({
+              source: source,
+              action: 'lyric',
+              info: {
+                musicInfo: musicInfo,
+              },
+            });
+            return normalizePluginLyricResult(res, '自定义源 · ' + scriptRecord.name);
+          } catch (_err) {
+            return null;
+          }
         },
       };
+    }
+
+    // ---- Sandboxed MusicFree JS Plugin Runtime (ES2019 safe) ----
+    function createSandboxedMusicFreeRuntime(scriptRecord) {
+      var bufferUtil = makePureBufferPolyfill();
+      var lastError = '';
+      var lastRequestError = '';
+      var exportedMod = null;
+      var mfMatchCache = new Map();
+
+      function buildAxiosAdapter(baseConfig) {
+        var defaults = baseConfig || {};
+        async function axiosReq(urlOrCfg, maybeCfg) {
+          var cfg = typeof urlOrCfg === 'string'
+            ? Object.assign({}, maybeCfg || {}, { url: urlOrCfg })
+            : Object.assign({}, urlOrCfg || {});
+          var method = String(cfg.method || defaults.method || 'GET').toUpperCase();
+          var baseURL = String(cfg.baseURL || defaults.baseURL || '').trim();
+          var rawUrl = String(cfg.url || '').trim();
+          var fullUrl = rawUrl;
+          if (baseURL && !/^https?:\/\//i.test(rawUrl)) {
+            fullUrl = baseURL.replace(/\/+$/, '') + '/' + rawUrl.replace(/^\/+/, '');
+          }
+          if (cfg.params && typeof cfg.params === 'object') {
+            var q = encodeFormBody(cfg.params);
+            if (q) fullUrl += (fullUrl.indexOf('?') >= 0 ? '&' : '?') + q;
+          }
+          var hdrs = normalizeRequestHeaders(Object.assign({}, defaults.headers || {}, cfg.headers || {}));
+          var body;
+          if (cfg.data !== undefined && cfg.data !== null) {
+            if (typeof cfg.data === 'string') {
+              body = cfg.data;
+            } else if (cfg.data instanceof Uint8Array) {
+              body = bytesToUtf8(cfg.data);
+            } else {
+              body = JSON.stringify(cfg.data);
+              if (!hasHeader(hdrs, 'content-type')) hdrs['Content-Type'] = 'application/json';
+            }
+          }
+          var timeoutMs = Math.max(3000, Math.min(25000, Number(cfg.timeout || defaults.timeout) || 12000));
+          var res = await ctx.http.request({
+            method: method,
+            url: fullUrl,
+            headers: hdrs,
+            body: body,
+            connectTimeoutMs: Math.min(timeoutMs, 8000),
+            readTimeoutMs: timeoutMs,
+          });
+          var rawBody = res && res.body !== undefined && res.body !== null ? String(res.body) : '';
+          var data = rawBody;
+          if (cfg.responseType !== 'text') {
+            var trimmed = rawBody.trim();
+            if (
+              trimmed.length > 0 &&
+              ((trimmed.charAt(0) === '{' && trimmed.charAt(trimmed.length - 1) === '}') ||
+                (trimmed.charAt(0) === '[' && trimmed.charAt(trimmed.length - 1) === ']'))
+            ) {
+              try {
+                data = JSON.parse(trimmed);
+              } catch (_e) {
+                data = rawBody;
+              }
+            }
+          }
+          return {
+            status: Number((res && res.status) || 200),
+            statusText: '',
+            headers: (res && res.headers) || {},
+            data: data,
+            config: cfg,
+          };
+        }
+        axiosReq.request = axiosReq;
+        axiosReq.get = function (u, c) { return axiosReq(Object.assign({}, c || {}, { method: 'GET', url: u })); };
+        axiosReq.delete = function (u, c) { return axiosReq(Object.assign({}, c || {}, { method: 'DELETE', url: u })); };
+        axiosReq.head = function (u, c) { return axiosReq(Object.assign({}, c || {}, { method: 'HEAD', url: u })); };
+        axiosReq.post = function (u, d, c) { return axiosReq(Object.assign({}, c || {}, { method: 'POST', url: u, data: d })); };
+        axiosReq.put = function (u, d, c) { return axiosReq(Object.assign({}, c || {}, { method: 'PUT', url: u, data: d })); };
+        axiosReq.create = function (c) { return buildAxiosAdapter(c); };
+        axiosReq.defaults = defaults;
+        axiosReq.default = axiosReq;
+        return axiosReq;
+      }
+
+      function makeWordObj(bytes) {
+        var u8 = bytes instanceof Uint8Array ? bytes : utf8ToBytes(String(bytes || ''));
+        return {
+          _bytes: u8,
+          toString: function (encoder) {
+            if (encoder && typeof encoder.stringify === 'function') {
+              return encoder.stringify({ _bytes: u8 });
+            }
+            return bytesToHex(u8);
+          },
+        };
+      }
+
+      var cryptoJsShim = {
+        enc: {
+          Utf8: {
+            parse: function (s) { return makeWordObj(utf8ToBytes(String(s || ''))); },
+            stringify: function (w) { return bytesToUtf8((w && w._bytes) || new Uint8Array(0)); },
+          },
+          Hex: {
+            parse: function (s) { return makeWordObj(hexToBytes(String(s || ''))); },
+            stringify: function (w) { return bytesToHex((w && w._bytes) || new Uint8Array(0)); },
+          },
+          Base64: {
+            parse: function (s) { return makeWordObj(base64ToBytes(String(s || ''))); },
+            stringify: function (w) { return bytesToBase64((w && w._bytes) || new Uint8Array(0)); },
+          },
+          Latin1: {
+            parse: function (s) { return makeWordObj(latin1ToBytes(String(s || ''))); },
+            stringify: function (w) { return bufferUtil.bufToString((w && w._bytes) || new Uint8Array(0), 'latin1'); },
+          },
+        },
+        mode: { ECB: 'ecb', CBC: 'cbc' },
+        pad: { Pkcs7: 'pkcs7' },
+        MD5: function (input) {
+          var raw = input && input._bytes ? input._bytes : String(input || '');
+          return makeWordObj(hexToBytes(computeMd5Hex(raw)));
+        },
+        SHA256: function (input) {
+          var raw = input && input._bytes ? input._bytes : String(input || '');
+          return makeWordObj(hexToBytes(computeSha256Hex(raw)));
+        },
+        AES: {
+          encrypt: function (msg, key, cfg) {
+            var pBytes = msg && msg._bytes ? msg._bytes : utf8ToBytes(String(msg || ''));
+            var kBytes = key && key._bytes ? key._bytes : utf8ToBytes(String(key || ''));
+            var ivBytes = cfg && cfg.iv && cfg.iv._bytes ? cfg.iv._bytes : new Uint8Array(0);
+            var modeStr = cfg && cfg.mode === 'ecb' ? 'aes-128-ecb' : 'aes-128-cbc';
+            if (kBytes.length === 32) modeStr = modeStr.replace('128', '256');
+            else if (kBytes.length === 24) modeStr = modeStr.replace('128', '192');
+            var encBytes = pureAesEncrypt(pBytes, modeStr, kBytes, ivBytes);
+            return {
+              ciphertext: makeWordObj(encBytes),
+              toString: function (encoder) {
+                if (encoder && typeof encoder.stringify === 'function') {
+                  return encoder.stringify({ _bytes: encBytes });
+                }
+                return bytesToBase64(encBytes);
+              },
+            };
+          },
+        },
+      };
+
+      var axiosShim = buildAxiosAdapter({});
+      var heShim = {
+        decode: function (s) { return decodeHtmlEntities(s); },
+        encode: function (s) {
+          return String(s || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        },
+      };
+      var qsShim = {
+        stringify: function (obj) { return encodeFormBody(obj); },
+        parse: function (str) {
+          var out = {};
+          var parts = String(str || '').replace(/^\?/, '').split('&');
+          for (var i = 0; i < parts.length; i += 1) {
+            var idx = parts[i].indexOf('=');
+            if (idx < 0) continue;
+            var k = decodeURIComponent(parts[i].slice(0, idx));
+            var v = decodeURIComponent(parts[i].slice(idx + 1));
+            out[k] = v;
+          }
+          return out;
+        },
+      };
+      function dayjsShim(val) {
+        var d = val ? new Date(val) : new Date();
+        function pad2(n) { return n < 10 ? '0' + n : String(n); }
+        return {
+          valueOf: function () { return d.getTime(); },
+          unix: function () { return Math.floor(d.getTime() / 1000); },
+          format: function (fmt) {
+            return String(fmt || 'YYYY-MM-DD HH:mm:ss')
+              .replace(/YYYY/g, String(d.getFullYear()))
+              .replace(/MM/g, pad2(d.getMonth() + 1))
+              .replace(/DD/g, pad2(d.getDate()))
+              .replace(/HH/g, pad2(d.getHours()))
+              .replace(/mm/g, pad2(d.getMinutes()))
+              .replace(/ss/g, pad2(d.getSeconds()));
+          },
+        };
+      }
+      dayjsShim.unix = function (sec) { return dayjsShim(Number(sec || 0) * 1000); };
+
+      function sandboxRequire(modName) {
+        var m = String(modName || '').trim().toLowerCase();
+        if (m === 'axios') return axiosShim;
+        if (m === 'crypto-js') return cryptoJsShim;
+        if (m === 'he') return heShim;
+        if (m === 'qs' || m === 'querystring') return qsShim;
+        if (m === 'dayjs') return dayjsShim;
+        if (m === 'buffer') return { Buffer: bufferUtil };
+        throw new Error('MusicFree 沙箱暂不支持内置模块: ' + modName);
+      }
+
+      try {
+        var modObj = { exports: {} };
+        var runner = new Function(
+          'module',
+          'exports',
+          'require',
+          'Buffer',
+          'console',
+          '"use strict";\n' + scriptRecord.code,
+        );
+        runner(
+          modObj,
+          modObj.exports,
+          sandboxRequire,
+          bufferUtil,
+          {
+            log: function () {},
+            warn: function () {},
+            error: function () {},
+            info: function () {},
+          },
+        );
+        exportedMod = (modObj.exports && modObj.exports.default) || modObj.exports;
+        if (!exportedMod || typeof exportedMod !== 'object' || typeof exportedMod.getMediaSource !== 'function') {
+          lastError = '未导出有效 MusicFree 插件（缺少 getMediaSource 方法）';
+        }
+      } catch (err) {
+        lastError = err && err.message ? err.message : String(err || 'MusicFree 脚本加载异常');
+        safeLog('warn', 'MusicFree script init failed (' + scriptRecord.name + '): ' + lastError);
+      }
+
+      var platLabel = String((exportedMod && exportedMod.platform) || scriptRecord.name || 'MusicFree').trim();
+
+      async function findMusicFreeItem(song) {
+        if (!exportedMod || typeof exportedMod.search !== 'function') return null;
+        var title = String((song && song.title) || '').trim();
+        if (!title) return null;
+        var cacheKey = normalizeText(title) + '|' + normalizeText(getPrimaryArtistName(song));
+        if (mfMatchCache.has(cacheKey)) return mfMatchCache.get(cacheKey);
+        var kw = buildSearchKeyword(song);
+        try {
+          var searchRes = await exportedMod.search(kw, 1, 'music');
+          var list = (searchRes && Array.isArray(searchRes.data)) ? searchRes.data : [];
+          var best = null;
+          var bestScore = -1;
+          for (var i = 0; i < list.length; i += 1) {
+            var it = list[i];
+            if (!it) continue;
+            var sc = scoreSearchCandidate(song, {
+              title: String(it.title || it.name || ''),
+              artist: String(it.artist || it.singer || ''),
+              duration: parseDurationToSeconds(it.duration),
+            });
+            if (sc >= 42 && sc > bestScore) {
+              bestScore = sc;
+              best = it;
+            }
+          }
+          if (mfMatchCache.size >= 120) {
+            var oldK = mfMatchCache.keys().next().value;
+            if (oldK !== undefined) mfMatchCache.delete(oldK);
+          }
+          mfMatchCache.set(cacheKey, best);
+          return best;
+        } catch (err) {
+          lastRequestError = err && err.message ? err.message : String(err || 'MusicFree 搜索失败');
+          return null;
+        }
+      }
+
+      return {
+        kind: 'musicfree',
+        record: scriptRecord,
+        get status() {
+          return Boolean(!lastError && exportedMod && typeof exportedMod.getMediaSource === 'function');
+        },
+        get initedReceived() {
+          return true;
+        },
+        get sources() {
+          var actions = ['musicUrl'];
+          if (exportedMod && typeof exportedMod.getLyric === 'function') actions.push('lyric');
+          var map = {};
+          map[platLabel] = {
+            name: platLabel,
+            type: 'music',
+            actions: actions,
+            qualitys: ['128k', '320k', 'flac'],
+          };
+          return map;
+        },
+        get error() {
+          return lastError;
+        },
+        get lastRequestError() {
+          return lastRequestError;
+        },
+        clearLastRequestError: function () {
+          lastRequestError = '';
+        },
+        waitForInited: function () {
+          return Promise.resolve();
+        },
+        dispose: function () {
+          mfMatchCache.clear();
+        },
+        resolveMusicFree: async function (song, preferredQuality) {
+          if (!exportedMod || typeof exportedMod.getMediaSource !== 'function') return null;
+          var item = await findMusicFreeItem(song);
+          if (!item) return null;
+          var mfOrder =
+            preferredQuality === 'high' || preferredQuality === 'flac'
+              ? ['super', 'high', 'standard', 'low']
+              : preferredQuality === '320'
+                ? ['high', 'standard', 'low']
+                : ['standard', 'low'];
+          for (var i = 0; i < mfOrder.length; i += 1) {
+            var q = mfOrder[i];
+            try {
+              var res = await exportedMod.getMediaSource(item, q);
+              var payload = extractResolvedMediaPayload(res);
+              if (payload && payload.url) {
+                lastRequestError = '';
+                return {
+                  url: payload.url,
+                  headers: payload.headers,
+                  quality: q === 'super' ? 'flac' : q === 'high' ? '320' : '128',
+                  sourceTag: 'MusicFree · ' + platLabel,
+                  sourcePlatform: 'mf-' + platLabel,
+                  externalId: String(item.id || ''),
+                };
+              }
+            } catch (err) {
+              lastRequestError = err && err.message ? err.message : String(err || 'getMediaSource 失败');
+            }
+          }
+          return null;
+        },
+        resolveLyricForSong: async function (song) {
+          if (!exportedMod || typeof exportedMod.getLyric !== 'function') return null;
+          var item = await findMusicFreeItem(song);
+          if (!item) return null;
+          try {
+            var res = await exportedMod.getLyric(item);
+            return normalizePluginLyricResult(res, 'MusicFree · ' + platLabel);
+          } catch (_err) {
+            return null;
+          }
+        },
+      };
+    }
+
+    // ---- Generic HTTP Custom API Rule Runtime (JSON config, ES2019 safe) ----
+    function createHttpApiRuntime(scriptRecord) {
+      var lastError = '';
+      var lastRequestError = '';
+      var cfg = null;
+      try {
+        cfg = JSON.parse(scriptRecord.code);
+        if (!cfg || typeof cfg !== 'object' || typeof cfg.urlTemplate !== 'string' || !/^https?:\/\//i.test(cfg.urlTemplate.trim())) {
+          lastError = 'HTTP API 规则缺少有效的 urlTemplate (http/https)';
+        }
+      } catch (err) {
+        lastError = 'HTTP API 规则 JSON 解析失败：' + (err && err.message ? err.message : String(err));
+      }
+
+      var declaredList =
+        cfg && Array.isArray(cfg.sources) && cfg.sources.length
+          ? cfg.sources.map(function (s) { return String(s || '').trim().toLowerCase(); }).filter(Boolean)
+          : ['kg', 'wy', 'tx', 'kw', 'mg'];
+      var declaredQualities =
+        cfg && Array.isArray(cfg.qualitys) && cfg.qualitys.length
+          ? cfg.qualitys
+          : ['128k', '320k', 'flac', 'flac24bit'];
+
+      function fillTemplate(tpl, vars) {
+        return String(tpl || '').replace(/\{([a-zA-Z0-9_]+)\}/g, function (_m, key) {
+          var val = vars[key];
+          return encodeURIComponent(val === undefined || val === null ? '' : String(val));
+        });
+      }
+
+      function buildVars(source, lxQuality, musicInfo) {
+        var idVal = String((musicInfo && (musicInfo.songmid || musicInfo.hash || musicInfo.id)) || '');
+        return {
+          source: String(source || ''),
+          id: idVal,
+          hash: String((musicInfo && musicInfo.hash) || idVal),
+          songmid: String((musicInfo && musicInfo.songmid) || idVal),
+          title: String((musicInfo && musicInfo.name) || ''),
+          artist: String((musicInfo && musicInfo.singer) || ''),
+          quality: lxQualityToMelune(lxQuality),
+          lxQuality: String(lxQuality || '320k'),
+        };
+      }
+
+      return {
+        kind: 'http-api',
+        record: scriptRecord,
+        get status() {
+          return Boolean(!lastError && cfg && cfg.urlTemplate);
+        },
+        get initedReceived() {
+          return true;
+        },
+        get sources() {
+          var map = {};
+          var actions = ['musicUrl'];
+          if (cfg && typeof cfg.lyricTemplate === 'string' && /^https?:\/\//i.test(cfg.lyricTemplate.trim())) {
+            actions.push('lyric');
+          }
+          for (var i = 0; i < declaredList.length; i += 1) {
+            map[declaredList[i]] = {
+              name: declaredList[i],
+              type: 'music',
+              actions: actions,
+              qualitys: declaredQualities,
+            };
+          }
+          return map;
+        },
+        get error() {
+          return lastError;
+        },
+        get lastRequestError() {
+          return lastRequestError;
+        },
+        clearLastRequestError: function () {
+          lastRequestError = '';
+        },
+        waitForInited: function () {
+          return Promise.resolve();
+        },
+        dispose: function () {},
+        requestMusicUrl: async function (source, lxQuality, musicInfo) {
+          if (!cfg || !cfg.urlTemplate) return null;
+          var vars = buildVars(source, lxQuality, musicInfo);
+          var url = fillTemplate(cfg.urlTemplate.trim(), vars);
+          var method = String(cfg.method || 'GET').toUpperCase();
+          var headers = normalizeRequestHeaders(cfg.headers);
+          var body;
+          if (cfg.bodyTemplate) {
+            body = typeof cfg.bodyTemplate === 'string'
+              ? fillTemplate(cfg.bodyTemplate, vars)
+              : JSON.stringify(cfg.bodyTemplate);
+            if (!hasHeader(headers, 'content-type')) headers['Content-Type'] = 'application/json';
+          }
+          try {
+            var res = await ctx.http.request({
+              method: method,
+              url: url,
+              headers: headers,
+              body: body,
+              connectTimeoutMs: 7000,
+              readTimeoutMs: 12000,
+            });
+            if (!res || res.status < 200 || res.status >= 400 || !res.body) {
+              lastRequestError = 'HTTP ' + ((res && res.status) || 0);
+              return null;
+            }
+            var parsed = res.body;
+            var trimmed = String(res.body).trim();
+            if (trimmed.charAt(0) === '{' || trimmed.charAt(0) === '[') {
+              try { parsed = JSON.parse(trimmed); } catch (_e) { parsed = trimmed; }
+            }
+            var resolvedUrl = cfg.urlPath && typeof parsed === 'object'
+              ? readJsonPath(parsed, cfg.urlPath)
+              : typeof parsed === 'string'
+                ? parsed
+                : (parsed && (parsed.url || (parsed.data && parsed.data.url) || parsed.data));
+            var resolvedHdrs = cfg.headersPath && typeof parsed === 'object'
+              ? readJsonPath(parsed, cfg.headersPath)
+              : (parsed && typeof parsed === 'object' ? (parsed.headers || (parsed.data && parsed.data.headers)) : undefined);
+            var payload = extractResolvedMediaPayload(
+              resolvedHdrs ? { url: resolvedUrl, headers: resolvedHdrs } : resolvedUrl,
+            );
+            if (!payload) return null;
+            lastRequestError = '';
+            return payload;
+          } catch (err) {
+            lastRequestError = err && err.message ? err.message : String(err || 'HTTP API 请求异常');
+            return null;
+          }
+        },
+        requestLyric: async function (source, musicInfo) {
+          if (!cfg || typeof cfg.lyricTemplate !== 'string' || !/^https?:\/\//i.test(cfg.lyricTemplate.trim())) {
+            return null;
+          }
+          var vars = buildVars(source, '320k', musicInfo);
+          var url = fillTemplate(cfg.lyricTemplate.trim(), vars);
+          try {
+            var res = await ctx.http.request({
+              method: 'GET',
+              url: url,
+              headers: normalizeRequestHeaders(cfg.headers),
+              connectTimeoutMs: 6000,
+              readTimeoutMs: 10000,
+            });
+            if (!res || res.status < 200 || res.status >= 400 || !res.body) return null;
+            var parsed = res.body;
+            var trimmed = String(res.body).trim();
+            if (trimmed.charAt(0) === '{') {
+              try { parsed = JSON.parse(trimmed); } catch (_e) { parsed = trimmed; }
+            }
+            if (typeof parsed === 'string') {
+              return normalizePluginLyricResult(parsed, 'HTTP API · ' + scriptRecord.name);
+            }
+            var lrc = cfg.lyricPath ? readJsonPath(parsed, cfg.lyricPath) : (parsed.lyric || (parsed.data && parsed.data.lyric) || parsed.lrc);
+            var tlrc = cfg.tlyricPath ? readJsonPath(parsed, cfg.tlyricPath) : (parsed.tlyric || (parsed.data && parsed.data.tlyric));
+            var rlrc = cfg.rlyricPath ? readJsonPath(parsed, cfg.rlyricPath) : (parsed.rlyric || (parsed.data && parsed.data.rlyric));
+            return normalizePluginLyricResult({ lyric: lrc, tlyric: tlrc, rlyric: rlrc }, 'HTTP API · ' + scriptRecord.name);
+          } catch (_err) {
+            return null;
+          }
+        },
+      };
+    }
+
+    function createAdapterRuntime(scriptRecord, onAsyncInited) {
+      var kind = scriptRecord.kind || detectCustomScriptKind(scriptRecord.code);
+      if (kind === 'http-api') return createHttpApiRuntime(scriptRecord);
+      if (kind === 'musicfree') return createSandboxedMusicFreeRuntime(scriptRecord);
+      return createSandboxedLxRuntime(scriptRecord, onAsyncInited);
     }
 
     function disposeAllRuntimes() {
@@ -1390,7 +2296,7 @@ module.exports = defineMelunePlugin({
       for (var i = 0; i < state.scripts.length; i += 1) {
         var sc = state.scripts[i];
         if (!sc.enabled) continue;
-        var rt = createSandboxedLxRuntime(sc, schedulePanelRefresh);
+        var rt = createAdapterRuntime(sc, schedulePanelRefresh);
         runtimes.set(sc.id, rt);
         if (!rt.initedReceived && !rt.error) {
           void rt.waitForInited(ASYNC_INIT_TIMEOUT_MS).then(schedulePanelRefresh);
@@ -2475,10 +3381,11 @@ module.exports = defineMelunePlugin({
       for (var i = 0; i < finalQualities.length; i += 1) {
         var lxQ = finalQualities[i];
         try {
-          var url = await rt.requestMusicUrl(srcCode, lxQ, musicInfo);
-          if (url) {
+          var media = await rt.requestMusicUrl(srcCode, lxQ, musicInfo);
+          if (media && media.url) {
             return {
-              url: url,
+              url: media.url,
+              headers: media.headers,
               quality: lxQualityToMelune(lxQ),
               sourceTag: '自定义源 · ' + rt.record.name,
               sourcePlatform: srcCode === 'wy' ? 'netease' : 'lx-' + srcCode,
@@ -2498,6 +3405,10 @@ module.exports = defineMelunePlugin({
         await rt.waitForInited(ASYNC_INIT_TIMEOUT_MS);
       }
       if (!rt.status) return null;
+
+      if (rt.kind === 'musicfree' && typeof rt.resolveMusicFree === 'function') {
+        return await rt.resolveMusicFree(song, preferredQuality);
+      }
 
       // 1. Direct native platform ID match
       var directSources = resolveCandidateSourcesForSong(song, rt.sources);
@@ -2563,10 +3474,33 @@ module.exports = defineMelunePlugin({
         ctx.ui.toast('脚本体积超过 2MB 安全上限，请精简后再导入');
         return false;
       }
+      var kind = detectCustomScriptKind(code);
       var meta = parseScriptHeader(code);
-      var id = 'lx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+      if (kind === 'http-api') {
+        try {
+          var apiCfg = JSON.parse(code);
+          meta = {
+            name: String((apiCfg && apiCfg.name) || '自定义 HTTP 音源规则'),
+            description: String((apiCfg && apiCfg.description) || '通用 HTTP 自定义 API 解析规则'),
+            version: String((apiCfg && apiCfg.version) || '1.0.0'),
+            author: String((apiCfg && apiCfg.author) || '用户自建'),
+            homepage: String((apiCfg && apiCfg.homepage) || ''),
+          };
+        } catch (_e) {
+          // handled by probe
+        }
+      } else if (kind === 'musicfree') {
+        var platM = /platform\s*:\s*['"]([^'"]+)['"]/.exec(code);
+        var verM = /version\s*:\s*['"]([^'"]+)['"]/.exec(code);
+        var authM = /author\s*:\s*['"]([^'"]+)['"]/.exec(code);
+        if (platM && (!meta.name || meta.name === '未命名自定义音源脚本')) meta.name = platM[1].trim() + ' (MusicFree)';
+        if (verM && meta.version === '1.0.0') meta.version = verM[1].trim();
+        if (authM && meta.author === '第三方作者') meta.author = authM[1].trim();
+      }
+      var id = kind + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
       var record = {
         id: id,
+        kind: kind,
         name: meta.name,
         version: meta.version,
         author: meta.author,
@@ -2577,7 +3511,7 @@ module.exports = defineMelunePlugin({
         enabled: true,
         addedAt: Date.now(),
       };
-      var probe = createSandboxedLxRuntime(record);
+      var probe = createAdapterRuntime(record);
       try {
         await probe.waitForInited(ASYNC_INIT_TIMEOUT_MS);
         if (probe.error) {
@@ -2585,9 +3519,10 @@ module.exports = defineMelunePlugin({
           return false;
         }
         if (!probe.status) {
-          ctx.ui.toast('脚本未注册 lx.on("request") 音源解析器，请确认是有效的 LX v2 音源脚本', 3600);
+          ctx.ui.toast('未识别到有效的 LX v2 / MusicFree / HTTP API 自定义规则，请检查脚本格式', 3600);
           return false;
         }
+        var kindLabel = kind === 'musicfree' ? 'MusicFree' : kind === 'http-api' ? 'HTTP API' : 'LX v2';
         var srcList = Object.keys(probe.sources || {}).join('/') || '通用';
         state.scripts = [record].concat(state.scripts).slice(0, MAX_SCRIPTS);
         await saveState();
@@ -2596,7 +3531,7 @@ module.exports = defineMelunePlugin({
         codeInput = '';
         urlInput = '';
         ctx.ui.haptic('success');
-        ctx.ui.toast('已导入「' + record.name + '」v' + record.version + '（支持平台：' + srcList + '）', 3200);
+        ctx.ui.toast('已导入 [' + kindLabel + ']「' + record.name + '」v' + record.version + '（平台：' + srcList + '）', 3200);
         ctx.ui.refreshPanel();
         return true;
       } finally {
@@ -2695,8 +3630,24 @@ module.exports = defineMelunePlugin({
         if (body.length > MAX_SCRIPT_CHARS) {
           throw new Error('远端脚本超过 2MB 体积上限');
         }
+        var nextKind = detectCustomScriptKind(body);
         var meta = parseScriptHeader(body);
+        if (nextKind === 'http-api') {
+          try {
+            var nextApiCfg = JSON.parse(body);
+            meta = {
+              name: String((nextApiCfg && nextApiCfg.name) || target.name),
+              description: String((nextApiCfg && nextApiCfg.description) || target.description),
+              version: String((nextApiCfg && nextApiCfg.version) || target.version),
+              author: String((nextApiCfg && nextApiCfg.author) || target.author),
+              homepage: String((nextApiCfg && nextApiCfg.homepage) || target.homepage || ''),
+            };
+          } catch (_e) {
+            // keep defaults
+          }
+        }
         var nextRecord = Object.assign({}, target, {
+          kind: nextKind,
           name: meta.name,
           version: meta.version,
           author: meta.author,
@@ -2705,13 +3656,13 @@ module.exports = defineMelunePlugin({
           code: body,
           updatedAt: Date.now(),
         });
-        probe = createSandboxedLxRuntime(nextRecord);
+        probe = createAdapterRuntime(nextRecord);
         await probe.waitForInited(ASYNC_INIT_TIMEOUT_MS);
         if (probe.error) {
           throw new Error('新脚本初始化失败：' + probe.error);
         }
         if (!probe.status) {
-          throw new Error('远端内容不是有效的 LX v2 音源脚本');
+          throw new Error('远端内容不是有效的 LX v2 / MusicFree / HTTP API 脚本');
         }
         var changed = body !== target.code || meta.version !== target.version;
         state.scripts = state.scripts.map(function (s) {
@@ -2817,7 +3768,7 @@ module.exports = defineMelunePlugin({
       try {
         var rt = runtimes.get(scriptId);
         if (!rt) {
-          tempRt = createSandboxedLxRuntime(sc);
+          tempRt = createAdapterRuntime(sc);
           rt = tempRt;
         }
         rt.clearLastRequestError();
@@ -3011,6 +3962,7 @@ module.exports = defineMelunePlugin({
           if (autoHit && autoHit.url) {
             return {
               url: autoHit.url,
+              headers: autoHit.headers,
               quality: autoHit.quality,
               sourceTag: autoHit.sourceTag,
             };
@@ -3023,6 +3975,7 @@ module.exports = defineMelunePlugin({
         if (directHit && directHit.url) {
           return {
             url: directHit.url,
+            headers: directHit.headers,
             quality: directHit.quality,
             sourceTag: directHit.sourceTag,
           };
@@ -3032,6 +3985,7 @@ module.exports = defineMelunePlugin({
         if (fallbackHit && fallbackHit.url) {
           return {
             url: fallbackHit.url,
+            headers: fallbackHit.headers,
             quality: fallbackHit.quality,
             sourceTag: fallbackHit.sourceTag,
           };
@@ -3052,10 +4006,59 @@ module.exports = defineMelunePlugin({
       },
     });
 
+    // ---- Lyric Provider Registration (v2.0.0: LX v2 lyric / MusicFree getLyric / HTTP API lyricTemplate) ----
+    async function resolveLyricsViaRuntime(rt, song) {
+      if (!rt || !song) return null;
+      if (!rt.initedReceived && !rt.error) {
+        await rt.waitForInited(ASYNC_INIT_TIMEOUT_MS);
+      }
+      if (!rt.status) return null;
+      if (rt.kind === 'musicfree' && typeof rt.resolveLyricForSong === 'function') {
+        return await rt.resolveLyricForSong(song);
+      }
+      if (typeof rt.requestLyric !== 'function') return null;
+
+      var directSources = resolveCandidateSourcesForSong(song, rt.sources);
+      var i;
+      for (i = 0; i < directSources.length; i += 1) {
+        var directHit = await rt.requestLyric(directSources[i], buildLxMusicInfo(song, directSources[i]));
+        if (directHit && directHit.lyric) return directHit;
+      }
+
+      if (!String(song.title || '').trim()) return null;
+      var declaredKeys = Object.keys(rt.sources || {});
+      var candidatePlatforms = declaredKeys.length ? declaredKeys : SEARCHABLE_PLATFORMS;
+      for (i = 0; i < SEARCHABLE_PLATFORMS.length; i += 1) {
+        var p = SEARCHABLE_PLATFORMS[i];
+        if (candidatePlatforms.indexOf(p) < 0 || directSources.indexOf(p) >= 0) continue;
+        var matchedInfo = await findCrossPlatformMusicInfo(p, song);
+        if (!matchedInfo) continue;
+        var crossHit = await rt.requestLyric(p, matchedInfo);
+        if (crossHit && crossHit.lyric) return crossHit;
+      }
+      return null;
+    }
+
+    if (typeof ctx.registerLyricProvider === 'function') {
+      ctx.registerLyricProvider({
+        id: 'melune-lx-source-adapter',
+        label: '自定义音源歌词适配',
+        async getLyrics(song) {
+          if (!state.disclaimerAccepted || !state.enableAsAudioSource || !runtimes.size) return null;
+          var rtList = Array.from(runtimes.values());
+          for (var i = 0; i < rtList.length; i += 1) {
+            var hit = await resolveLyricsViaRuntime(rtList[i], song);
+            if (hit && (hit.lyric || hit.crlyric)) return hit;
+          }
+          return null;
+        },
+      });
+    }
+
     // ---- Declarative Panel ----
     ctx.registerPanel({
-      title: '自定义音源脚本适配器',
-      subtitle: '纯空壳 LX 协议兼容层 v1.1.0 · 零内置源',
+      title: '自定音源 · 通用适配器',
+      subtitle: '纯空壳 v2.0 · 兼容 LX v2 / MusicFree / HTTP API 与歌词 · 零内置源',
       render: function () {
         var activeCount = Array.from(runtimes.values()).filter(function (r) {
           return r.status;
@@ -3237,27 +4240,27 @@ module.exports = defineMelunePlugin({
           }
         } else if (activeTab === 'import') {
           sections.push({
-            title: '方式一：从本地文件导入（支持 .js / .txt / .lx / 无后缀脚本，上限 2MB）',
+            title: '方式一：从本地文件导入（支持 LX v2 / MusicFree .js / HTTP API .json，上限 2MB）',
             blocks: [
               {
                 type: 'file-picker',
                 id: 'lxLocalFileImport',
-                label: '选择本地自定义音源脚本文件',
-                sub: '支持 .js / .txt / 任意文本后缀，兼容异步 inited 初始化脚本',
-                buttonLabel: importing ? '导入中…' : '选择本地脚本文件',
-                accept: '.js,.txt,.lx,.cjs,.mjs,*/*',
+                label: '选择本地自定义音源脚本或规则文件',
+                sub: '支持 .js / .json / .txt / .lx / 任意文本后缀，自动识别协议类型',
+                buttonLabel: importing ? '导入中…' : '选择本地脚本 / 规则文件',
+                accept: '.js,.json,.txt,.lx,.cjs,.mjs,*/*',
                 action: 'importFile',
               },
             ],
           });
           sections.push({
-            title: '方式二：从用户自定义链接导入（不限 .js 后缀）',
+            title: '方式二：从用户自定义链接导入（不限后缀）',
             blocks: [
               {
                 type: 'text-input',
                 id: 'lxScriptUrlInput',
-                label: '自定义脚本 URL（支持任意直链与非 .js 后缀）',
-                placeholder: 'https://example.com/your-custom-source',
+                label: '自定义脚本 / JSON 规则直链',
+                placeholder: 'https://example.com/your-custom-source.js',
                 value: urlInput,
                 action: 'importUrl',
                 submitLabel: importing ? '拉取中…' : '拉取并导入',
@@ -3266,13 +4269,13 @@ module.exports = defineMelunePlugin({
             ],
           });
           sections.push({
-            title: '方式三：直接粘贴自定义脚本源码',
+            title: '方式三：直接粘贴脚本源码或 HTTP API JSON 规则',
             blocks: [
               {
                 type: 'text-input',
                 id: 'lxScriptCodeInput',
-                label: '粘贴标准 globalThis.lx v2 协议脚本源码',
-                placeholder: '// @name ...\n// @version ...\nconst { EVENT_NAMES, on, send, request } = globalThis.lx; ...',
+                label: '粘贴 LX v2 / MusicFree JS 源码或 {"type":"http-api",...} 规则',
+                placeholder: '// @name ...\n// 支持 globalThis.lx v2、MusicFree module.exports 或 {"type":"http-api","urlTemplate":"https://..."}',
                 value: codeInput,
                 action: 'importCode',
                 submitLabel: '校验并导入',
@@ -3281,7 +4284,7 @@ module.exports = defineMelunePlugin({
               {
                 type: 'notice',
                 tone: 'info',
-                text: '安全提示：所有用户脚本仅在隔离沙箱中运行，仅开放 lx.request / lx.utils.buffer / lx.utils.crypto 接口，无法读取您的酷狗登录凭证。',
+                text: '安全提示：所有用户脚本仅在隔离沙箱中运行，不内置任何第三方源，无法读取您的酷狗登录凭证。完整透传防盗链 headers 与真实 zlib 解压。',
               },
             ],
           });
@@ -3309,7 +4312,7 @@ module.exports = defineMelunePlugin({
               {
                 type: 'notice',
                 tone: 'info',
-                text: '支持协议：LX-Music Custom Source v2（EVENT_NAMES.inited / 异步初始化 / EVENT_NAMES.request / musicUrl），自动识别 kg/wy/tx/kw/mg 及跨平台曲目匹配，完整支持 md5 / sha256 / AES-ECB/CBC 与 128k/320k/flac/flac24bit 音质映射。本插件不附带任何内置音源。',
+                text: '支持三类纯空壳协议：1) LX-Music v2（含真实 RFC1950/1951 zlib.inflate、headers 透传、musicUrl 与 lyric 歌词回调）；2) MusicFree JS 插件（内置沙箱 axios / crypto-js / he / dayjs / qs，支持取流与歌词）；3) 通用 HTTP 自定义 API JSON 规则（urlTemplate + lyricTemplate）。本插件不附带任何内置音源。',
               },
             ],
           });

@@ -188,6 +188,10 @@ function parseSourceInput(rawInput, platformHint) {
         /[?&](?:id|disstid|tid)=(\d{5,15})/i.exec(url);
       return idMatch ? { kind: 'qq', id: idMatch[1], url } : { kind: 'qq-short', url };
     }
+    if (/^https?:\/\/(?:qishui\.douyin\.com|luna\.douyin\.com|v\.douyin\.com|music\.douyin\.com\/qishui)\//i.test(url)) {
+      const qm = /[?&]playlist_id=(\d{5,25})/i.exec(url) || /\/playlist\/(\d{5,25})/i.exec(url);
+      return qm ? { kind: 'qishui', id: qm[1], url } : { kind: 'qishui-short', url };
+    }
   }
 
   const tracks = parsePlainTextTracks(text);
@@ -308,6 +312,83 @@ function extractQqHtmlInitialTracks(html) {
   } catch {
     return null;
   }
+}
+
+function extractBalancedJsonBlock(html, marker) {
+  const str = String(html || '');
+  const idx = str.indexOf(marker);
+  if (idx < 0) return null;
+  const start = str.indexOf('{', idx);
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < str.length; i += 1) {
+    const ch = str.charAt(i);
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          return JSON.parse(str.slice(start, i + 1));
+        } catch (_e) {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function extractQishuiPublicTracks(html) {
+  const rd = extractBalancedJsonBlock(html, '_ROUTER_DATA');
+  if (!rd || !rd.loaderData) return null;
+  const loader = rd.loaderData;
+  let page = loader.playlist_page || loader.playlist || null;
+  if (!page) {
+    const keys = Object.keys(loader);
+    for (let i = 0; i < keys.length; i += 1) {
+      const v = loader[keys[i]];
+      if (v && typeof v === 'object' && (v.playlistInfo || v.playlist_info || v.medias || v.trackList || v.audioWithLyricsOptionList)) {
+        page = v;
+        break;
+      }
+    }
+  }
+  if (!page) return null;
+  const info = page.playlistInfo || page.playlist_info || page.playlist || {};
+  const pools = [page.medias, page.audioWithLyricsOptionList, page.trackList, page.track_list, info.tracks, info.trackList, info.medias];
+  let list = [];
+  for (let p = 0; p < pools.length; p += 1) {
+    if (Array.isArray(pools[p]) && pools[p].length > 0) {
+      list = pools[p];
+      break;
+    }
+  }
+  const tracks = [];
+  for (let i = 0; i < list.length && tracks.length < MAX_IMPORT_TRACKS; i += 1) {
+    const raw = list[i];
+    if (!raw) continue;
+    const t = raw.track || (raw.entity && raw.entity.track) || raw;
+    const title = decodeHtmlEntities(String(t.name || t.title || raw.name || raw.title || '').trim());
+    if (!title) continue;
+    const artist = Array.isArray(t.artists)
+      ? t.artists.map((a) => decodeHtmlEntities(String((a && (a.name || a.title)) || '').trim())).filter(Boolean).join(' / ')
+      : decodeHtmlEntities(String(t.artist || '').trim());
+    const rawDur = Number(t.duration || t.duration_ms || 0);
+    const durationSec = rawDur > 10000 ? Math.round(rawDur / 1000) : Math.round(rawDur);
+    tracks.push({ title, artist, durationSec });
+  }
+  if (!tracks.length) return null;
+  const name = decodeHtmlEntities(String(info.title || info.name || info.public_title || '汽水公开歌单').trim());
+  return { name, tracks };
 }
 
 function decodeHtmlEntities(input) {
@@ -1134,6 +1215,49 @@ module.exports = defineMelunePlugin({
             name: amParsed.name || 'Apple Music 歌单',
             tracks: amParsed.tracks.slice(0, MAX_IMPORT_TRACKS),
             label: `Apple Music ${parsed.collectionType === 'album' ? '专辑' : '歌单'} · ${amParsed.tracks.length} 首`,
+          };
+        } else if (parsed.kind === 'qishui-short' || parsed.kind === 'qishui') {
+          sourceLabel = '汽水音乐公开歌单';
+          ctx.ui.refreshPanel();
+          const qsHeaders = {
+            'User-Agent': MOBILE_UA,
+            Accept: 'text/html,application/xhtml+xml,*/*',
+            'Accept-Language': 'zh-CN,zh;q=0.9',
+          };
+          let qsId = parsed.id || '';
+          let qsParsed = null;
+          if (!qsId && parsed.url) {
+            const hop = await ctx.http.request({
+              method: 'GET',
+              url: parsed.url,
+              headers: qsHeaders,
+              connectTimeoutMs: 6000,
+              readTimeoutMs: 10000,
+              followRedirects: true,
+            });
+            const hopBody = String((hop && hop.body) || '');
+            const hopLoc = String((hop && hop.headers && (hop.headers.location || hop.headers.Location)) || '');
+            const hopFinal = String((hop && hop.url) || '');
+            qsParsed = extractQishuiPublicTracks(hopBody);
+            const blob = `${hopFinal}\n${hopLoc}\n${hopBody.slice(0, 60000)}`;
+            const idM = /playlist_id=(\d{5,25})/i.exec(blob) || /\/playlist\/(\d{5,25})/i.exec(blob);
+            if (idM) qsId = idM[1];
+          }
+          if ((!qsParsed || !qsParsed.tracks.length) && qsId) {
+            const pageRes = await ctx.http.getText(
+              `https://music.douyin.com/qishui/share/playlist?playlist_id=${encodeURIComponent(qsId)}`,
+              qsHeaders,
+              11000,
+            );
+            qsParsed = pageRes && pageRes.body ? extractQishuiPublicTracks(pageRes.body) : null;
+          }
+          if (!qsParsed || !qsParsed.tracks.length) {
+            throw new Error('未能读取汽水公开歌单，请确认已设为公开并重新复制分享链接');
+          }
+          fetched = {
+            name: qsParsed.name || '汽水公开歌单',
+            tracks: qsParsed.tracks.slice(0, MAX_IMPORT_TRACKS),
+            label: `汽水公开歌单 · ${qsParsed.tracks.length} 首`,
           };
         } else {
           const today = new Date().toISOString().slice(0, 10);
