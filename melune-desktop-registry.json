@@ -139,8 +139,8 @@
         "lyrics.provider"
       ],
       "id": "melune-lyric-cleaner",
-      "name": "歌词增强 · AMLL 逐字与繁简注音",
-      "version": "2.2.0",
+      "name": "歌词增强 · 净化与 AMLL 逐字",
+      "version": "2.3.0",
       "platforms": [
         "android",
         "ios",
@@ -153,10 +153,10 @@
       "featured": true,
       "presentation": "sheet",
       "entrySurface": "none",
-      "tagline": "AMLL 逐字 TTML · 繁简中文互转 · 日语罗马音 / 粤语粤拼注音 · 自定义正则净化",
-      "description": "MELUNE v3 全面适配的官方歌词增强引擎：支持 GitHub MIT 开源 amll-ttml-db 逐字歌词与双语翻译直拉（同时接入 provideLyrics 与 filterLyrics 双通道，KRC 逐字轴无损透传）、内置离线繁简中文互转、日语假名轻量罗马音与粤语常用字粤拼注音自动补全，以及可视化自定义正则净化规则。",
+      "tagline": "智能净化开头制作/版权杂项 · AMLL 逐字 TTML · 繁简互转 · 日语罗马音 / 粤拼 · 自定义正则",
+      "description": "MELUNE 官方歌词净化与增强引擎 v2.3.0：开箱即自动净化歌曲开头与结尾词曲制作、录音混音母带、歌名-歌手标题行与平台版权水印，并实时统计累计过滤行数与本首明细；支持一键隐藏伴唱/男女声标注、GitHub MIT 开源 amll-ttml-db 逐字词库直拉、离线繁简互转、日语罗马音/粤语粤拼注音与可视化自定义正则。",
       "entry": "index.js",
-      "sha256": "33588aa9d9628622475b3abd44c1b101210d3fa71c1b04f4ea53d147595b1c72",
+      "sha256": "80e8fb817e2a98213ecf989c4eacfcc2d6625e85bc0c481203f2e201ff8483f6",
       "minAppVersion": "2.5.0",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lyric-cleaner",
       "permissions": [

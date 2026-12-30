@@ -1,15 +1,17 @@
-// melune-lyric-cleaner v2.2.0 (melune-ext/v1, strict ES2019)
-// Official Lyric Enhancer for MELUNE v3 & v2.9:
+// melune-lyric-cleaner v2.3.0 (melune-ext/v1, strict ES2019)
+// Official Lyric Purifier & Enhancer for MELUNE v3 & v2.9:
+// - Smart Intro/Outro Credit, Copyright, Watermark & Title-Artist Purifier (ON by default + real counters!)
+// - Optional Backing-Vocal / Role Cue Cleaner (e.g. (合) / (和声) / (男:))
 // - MIT open-source AMLL TTML word-by-word lyrics (both registerLyricProvider & registerLyricFilter)
 // - Offline Traditional <-> Simplified Chinese conversion
 // - Japanese Kana -> Romaji & Cantonese Jyutping romanization hints
-// - Customizable regex purification rules with quick presets
+// - Customizable regex purification rules with quick presets + instant live reload!
 // Strictly ES2019: zero optional chaining, zero nullish coalescing, zero Unicode property escapes.
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
-    var CONFIG_KEY = 'config.v2';
-    var LEGACY_CONFIG_KEY = 'config.v1';
+    var CONFIG_KEY = 'config.v3';
+    var LEGACY_CONFIG_KEY = 'config.v2';
     var DEFAULT_MIRROR = 'https://cdn.jsdelivr.net/gh/Steve-xmh/amll-ttml-db@main/ncm-lyrics';
     var FALLBACK_MIRROR = 'https://raw.githubusercontent.com/Steve-xmh/amll-ttml-db/main/ncm-lyrics';
 
@@ -171,6 +173,12 @@ module.exports = defineMelunePlugin({
     var CANTO_MARKER_RE = /[唔冇係佢咗嘅喺啲乜嚟睇諗講俾搵嗰咁㗎囉咩晒瞓企]/;
     var CANTO_ARTIST_HINT_RE = /陈奕迅|陳奕迅|张国荣|張國榮|Beyond|黄家驹|黃家駒|谭咏麟|譚詠麟|张学友|張學友|王菲|杨千嬅|楊千嬅|容祖儿|容祖兒|邓紫棋|鄧紫棋|林子祥|梅艳芳|梅艷芳|陈慧娴|陳慧嫻|李克勤|古巨基|谢霆锋|謝霆鋒|刘德华|劉德華|黎明|郭富城|许冠杰|許冠傑|卢冠廷|盧冠廷|郑秀文|鄭秀文|梁汉文|梁漢文|卫兰|衛蘭|侧田|側田|张敬轩|張敬軒|林家谦|林家謙|麦浚龙|麥浚龍|周柏豪|连诗雅|連詩雅|粤语|粵語|Cantonese/i;
 
+    var CREDIT_LINE_RE = /^(?:作词|作曲|编曲|词曲|词\s*[/／&、]\s*曲|词|曲|填词|谱曲|原词|原曲|改编词|改编曲|制作人?|联合制作人?|联合制作|执行制作人?|制作团队|制作统筹|制作公司|制作|音乐制作人?|音乐制作|音乐总监|编配|混音师?|混音工程|混音室|混音棚|混音|母带工程师?|母带处理|母带工程|母带后期|母带|录音师?|录音棚|录音室|人声录制|人声录音|人声编辑|人声处理|声乐指导|录音|配唱制作人?|配唱|和声编写|和声设计|和声演唱|和声|合音|伴唱|电吉他|木吉他|箱吉他|古典吉他|吉他|贝斯|低音吉他|鼓手|架子鼓|打击乐|鼓|弦乐编写|弦乐监制|弦乐团|第一小提琴|第二小提琴|小提琴|中提琴|大提琴|弦乐|管乐|萨克斯|钢琴|键盘|合成器|笛子|古筝|二胡|琵琶|萧|箫|乐器|总监制|监制|总策划|策划|总企划|企划营销|企划|宣传|宣发|文案|视觉设计|封面设计|美术设计|统筹|艺人统筹|项目统筹|出品人?|出品方|出品|发行方|发行|推广|营销|版权声明|版权方|词曲版权|版权|演唱者?|歌手|歌曲名?|歌名|专辑|原唱|翻唱|鸣谢|特别鸣谢|OP\s*[/／]\s*SP|OP|SP|Lyricist|Lyrics\s*by|Lyrics|Compose|Composer|Music\s*by|Arranger|Arrangement|Producer|Executive\s*Producer|Produced\s*by|Vocal|Vocals|Guitar|Bass|Drums|Piano|Keyboard|Strings|Recorded\s*(?:by|at)?|Recording|Mixed\s*(?:by|at)?|Mixing|Mastered\s*(?:by|at)?|Mastering|Studio|Copyright)\s*(?:[\(（][^\)）]{1,24}[\)）])?\s*[:：]/i;
+    var BOILERPLATE_RE = /(?:未经(?:著作权人|许可|授权).{0,24}(?:不得|禁止)|本歌曲商用授权|版权归.{0,16}所有|(?:QQ音乐|酷狗音乐|网易云音乐|酷我音乐|虾米音乐|TME制作家|腾讯音乐).{0,16}(?:提供|制作|出品|版权|首发|独家)|^(?:纯音乐|Pure Music)[，,、\s]*(?:请欣赏|敬请欣赏)?$)/i;
+    var DRAMA_THEME_RE = /^(?:电影|电视剧|网剧|动画|动漫|游戏|综艺|纪录片|音乐剧)?\s*[《「『].{1,30}[》」』]\s*(?:主题曲|片头曲|片尾曲|插曲|推广曲|宣传曲|印象曲|人物曲|概念曲|OST)/i;
+    var BACKING_PARENS_RE = /[\(（]\s*(?:合|合唱|和声|伴唱|女|男|独唱|齐唱|合音|口白|念白|白|RAP)\s*[\)）]/gi;
+    var INLINE_TIME_RE = /\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g;
+
     var DEFAULT_REGEX_PRESET = [
       '# 每行一条规则：/正则/i 删除整行，或 pattern => 替换文本',
       '/(?:QQ音乐|网易云音乐|酷狗音乐|酷我音乐|虾米音乐).{0,12}(?:提供|制作|出品|版权)/i',
@@ -178,6 +186,8 @@ module.exports = defineMelunePlugin({
     ].join('\n');
 
     var DEFAULT_CONFIG = {
+      enableIntroPurify: true,
+      stripBackingParens: false,
       enableAmllFetch: true,
       enableLyricProvider: true,
       zhConvertMode: 'off', // 'off' | 't2s' | 's2t'
@@ -186,6 +196,8 @@ module.exports = defineMelunePlugin({
       enableCustomRegex: false,
       customRegexRules: '',
       mirrorBase: DEFAULT_MIRROR,
+      purifiedLines: 0,
+      purifiedSongs: 0,
       amllHits: 0,
       romajiHits: 0,
       jyutpingHits: 0,
@@ -198,6 +210,8 @@ module.exports = defineMelunePlugin({
       saved = await ctx.storage.get(LEGACY_CONFIG_KEY, null);
     }
     var config = {
+      enableIntroPurify: saved && typeof saved.enableIntroPurify === 'boolean' ? saved.enableIntroPurify : DEFAULT_CONFIG.enableIntroPurify,
+      stripBackingParens: saved && typeof saved.stripBackingParens === 'boolean' ? saved.stripBackingParens : DEFAULT_CONFIG.stripBackingParens,
       enableAmllFetch: saved && typeof saved.enableAmllFetch === 'boolean' ? saved.enableAmllFetch : DEFAULT_CONFIG.enableAmllFetch,
       enableLyricProvider: saved && typeof saved.enableLyricProvider === 'boolean' ? saved.enableLyricProvider : DEFAULT_CONFIG.enableLyricProvider,
       zhConvertMode: saved && (saved.zhConvertMode === 't2s' || saved.zhConvertMode === 's2t') ? saved.zhConvertMode : 'off',
@@ -206,6 +220,8 @@ module.exports = defineMelunePlugin({
       enableCustomRegex: saved && typeof saved.enableCustomRegex === 'boolean' ? saved.enableCustomRegex : false,
       customRegexRules: saved && typeof saved.customRegexRules === 'string' ? saved.customRegexRules : '',
       mirrorBase: saved && saved.mirrorBase ? String(saved.mirrorBase) : DEFAULT_CONFIG.mirrorBase,
+      purifiedLines: saved && Number(saved.purifiedLines) > 0 ? Number(saved.purifiedLines) : 0,
+      purifiedSongs: saved && Number(saved.purifiedSongs) > 0 ? Number(saved.purifiedSongs) : 0,
       amllHits: saved && Number(saved.amllHits) > 0 ? Number(saved.amllHits) : 0,
       romajiHits: saved && Number(saved.romajiHits) > 0 ? Number(saved.romajiHits) : 0,
       jyutpingHits: saved && Number(saved.jyutpingHits) > 0 ? Number(saved.jyutpingHits) : 0,
@@ -214,11 +230,48 @@ module.exports = defineMelunePlugin({
     };
 
     var lastHitSong = '';
+    var lastCleanedSong = '';
+    var lastCleanedCount = 0;
+    var lastCleanedSamples = [];
     var ttmlCache = new Map();
     var compiledRegexCache = { raw: null, rules: [], errors: [] };
 
     async function saveConfig() {
       await ctx.storage.set(CONFIG_KEY, config);
+    }
+
+    function triggerReloadCurrentLyrics() {
+      try {
+        if (ctx.lyrics && typeof ctx.lyrics.reloadCurrent === 'function') {
+          void ctx.lyrics.reloadCurrent();
+        }
+      } catch (_re) {}
+    }
+
+    function isIntroOrCreditNoise(rawText, idx, total, startMs, song) {
+      var text = String(rawText || '').trim();
+      if (!text || text === '//') return true;
+      if (BOILERPLATE_RE.test(text)) return true;
+
+      var isLead = idx < 32 || Number(startMs || 0) < 48000;
+      var isTail = total > 8 && idx >= total - 8;
+      if ((isLead || isTail) && total > 5 && CREDIT_LINE_RE.test(text)) return true;
+      if (isLead && total > 5 && DRAMA_THEME_RE.test(text)) return true;
+
+      if (idx < 4 && total > 5 && Number(startMs || 0) < 18000) {
+        var titleLow = String((song && song.title) || '').trim().toLowerCase();
+        var artistLow = String((song && song.artist) || '').trim().toLowerCase();
+        var low = text.toLowerCase();
+        if (/^.{1,48}\s+[-–—]\s+.{1,48}$/.test(text)) {
+          if (idx === 0 || (titleLow && low.indexOf(titleLow) >= 0) || (artistLow && low.indexOf(artistLow) >= 0)) {
+            return true;
+          }
+        }
+        if (titleLow.length >= 2 && low.indexOf(titleLow) >= 0 && /[-–—]/.test(text) && text.length <= titleLow.length + 36) {
+          return true;
+        }
+      }
+      return false;
     }
 
     function compileCustomRegexRules(rawText) {
@@ -669,18 +722,57 @@ module.exports = defineMelunePlugin({
         (config.jyutpingMode === 'auto' && detectCantoneseSong(base.lines, song));
 
       var nextLines = [];
+      var removedSamples = [];
+      var removedCount = 0;
       var romajiAdded = false;
       var jyutpingAdded = false;
       var zhConverted = false;
       var regexTouched = false;
+      var totalLines = base.lines.length;
 
-      for (var i = 0; i < base.lines.length; i += 1) {
+      for (var i = 0; i < totalLines; i += 1) {
         var line = base.lines[i];
         if (!line) continue;
-        var txt = String(line.text || '');
-        var trans = line.translation ? String(line.translation) : '';
-        var roma = line.romanization ? String(line.romanization) : '';
+        var rawTxt = String(line.text || '');
+        var txt = rawTxt.replace(INLINE_TIME_RE, '').replace(/\u3000/g, ' ').replace(/\s{2,}/g, ' ').trim();
+        var trans = line.translation ? String(line.translation).replace(INLINE_TIME_RE, '').trim() : '';
+        var roma = line.romanization ? String(line.romanization).replace(INLINE_TIME_RE, '').trim() : '';
         var words = Array.isArray(line.words) ? line.words : undefined;
+
+        if (!txt || txt === '//') {
+          removedCount += 1;
+          continue;
+        }
+
+        // 0. Built-in Smart Intro / Credit / Copyright / Watermark Purifier (ON by default!)
+        if (config.enableIntroPurify && isIntroOrCreditNoise(txt, i, totalLines, line.startMs, song)) {
+          removedCount += 1;
+          if (removedSamples.length < 4) removedSamples.push(txt.slice(0, 26));
+          continue;
+        }
+
+        // 0b. Optional backing-vocal / role parenthesis cleaner
+        if (config.stripBackingParens && BACKING_PARENS_RE.test(txt)) {
+          BACKING_PARENS_RE.lastIndex = 0;
+          var cleanedVocal = txt.replace(BACKING_PARENS_RE, '').replace(/\s{2,}/g, ' ').trim();
+          if (!cleanedVocal) {
+            removedCount += 1;
+            if (removedSamples.length < 4) removedSamples.push(txt.slice(0, 26));
+            continue;
+          }
+          if (cleanedVocal !== txt) {
+            txt = cleanedVocal;
+            removedCount += 1;
+            if (words && words.length) {
+              words = words.map(function (w) {
+                if (!w || !w.text) return w;
+                BACKING_PARENS_RE.lastIndex = 0;
+                var wt = String(w.text).replace(BACKING_PARENS_RE, '');
+                return wt !== w.text ? Object.assign({}, w, { text: wt }) : w;
+              }).filter(function (w) { return Boolean(w && w.text); });
+            }
+          }
+        }
 
         // 1. Custom regex purification
         if (rules.length > 0) {
@@ -691,6 +783,8 @@ module.exports = defineMelunePlugin({
               if (rule.re.test(txt)) {
                 dropped = true;
                 regexTouched = true;
+                removedCount += 1;
+                if (removedSamples.length < 4) removedSamples.push(txt.slice(0, 26));
                 break;
               }
             } else if (rule.mode === 'replace') {
@@ -703,6 +797,9 @@ module.exports = defineMelunePlugin({
           }
           if (dropped || !txt) continue;
         }
+
+        if (trans === '//' || trans === txt) trans = '';
+        if (roma === '//' || roma === txt) roma = '';
 
         // 2. Traditional <-> Simplified Chinese conversion
         if (config.zhConvertMode === 't2s' || config.zhConvertMode === 's2t') {
@@ -757,6 +854,14 @@ module.exports = defineMelunePlugin({
       if (nextLines.length === 0) return base;
 
       var dirtyStats = false;
+      if (removedCount > 0) {
+        config.purifiedLines = (Number(config.purifiedLines) || 0) + removedCount;
+        config.purifiedSongs = (Number(config.purifiedSongs) || 0) + 1;
+        lastCleanedSong = String((song && song.title) || '');
+        lastCleanedCount = removedCount;
+        lastCleanedSamples = removedSamples;
+        dirtyStats = true;
+      }
       if (romajiAdded) { config.romajiHits = (Number(config.romajiHits) || 0) + 1; dirtyStats = true; }
       if (jyutpingAdded) { config.jyutpingHits = (Number(config.jyutpingHits) || 0) + 1; dirtyStats = true; }
       if (zhConverted) { config.zhHits = (Number(config.zhHits) || 0) + 1; dirtyStats = true; }
@@ -804,6 +909,8 @@ module.exports = defineMelunePlugin({
     // 2. Register Lyric Filter (v3 filterLyricsWithPlugins + v2.9 lyric pipeline)
     ctx.registerLyricFilter(async function (parsed, song) {
       var anyActive =
+        config.enableIntroPurify ||
+        config.stripBackingParens ||
         config.enableAmllFetch ||
         config.autoRomaji ||
         config.jyutpingMode !== 'off' ||
@@ -831,18 +938,20 @@ module.exports = defineMelunePlugin({
 
     // 3. Register Declarative 24-Block Panel
     ctx.registerPanel({
-      title: '歌词增强 · AMLL 逐字与繁简注音',
+      title: '歌词增强 · 净化与 AMLL 逐字',
       getBadge: function () {
+        var cleanLines = Number(config.purifiedLines || 0);
         var hits = Number(config.amllHits || 0);
         var noteHits = Number(config.romajiHits || 0) + Number(config.jyutpingHits || 0);
+        if (cleanLines > 0) return { text: '已净化 ' + cleanLines + ' 行', tone: 'success' };
         if (config.zhConvertMode === 't2s') return { text: '繁→简 · 增强中', tone: 'accent' };
         if (config.zhConvertMode === 's2t') return { text: '简→繁 · 增强中', tone: 'accent' };
         if (hits > 0) return { text: 'AMLL ' + hits + ' 首', tone: 'success' };
         if (noteHits > 0) return { text: '注音 ' + noteHits + ' 首', tone: 'success' };
-        if (!config.enableAmllFetch && !config.autoRomaji && config.jyutpingMode === 'off' && !config.enableCustomRegex) {
+        if (!config.enableIntroPurify && !config.enableAmllFetch && !config.autoRomaji && config.jyutpingMode === 'off' && !config.enableCustomRegex) {
           return { text: '已关闭', tone: 'muted' };
         }
-        return { text: '增强运行中', tone: 'accent' };
+        return { text: '净化运行中', tone: 'accent' };
       },
 
       render: function () {
@@ -855,22 +964,54 @@ module.exports = defineMelunePlugin({
             type: 'kv-grid',
             columns: 3,
             items: [
-              { label: 'AMLL 逐字命中', value: String(config.amllHits || 0) + ' 首', accent: true },
-              { label: '假名 / 粤拼注音', value: String((config.romajiHits || 0) + (config.jyutpingHits || 0)) + ' 首' },
-              { label: '繁简 / 正则处理', value: String((config.zhHits || 0) + (config.regexHits || 0)) + ' 次' }
+              { label: '已净化杂项', value: String(config.purifiedLines || 0) + ' 行', accent: true },
+              { label: 'AMLL 逐字命中', value: String(config.amllHits || 0) + ' 首' },
+              { label: '注音 / 繁简', value: String((config.romajiHits || 0) + (config.jyutpingHits || 0) + (config.zhHits || 0)) + ' 次' }
+            ]
+          },
+          {
+            type: 'button-row',
+            buttons: [
+              { id: 'applyNowBtn', label: '立即净化当前歌曲', action: 'applyNow', variant: 'primary' },
+              { id: 'resetStatsBtn', label: '清零统计', action: 'resetStats', variant: 'secondary' }
             ]
           }
         ];
 
-        if (lastHitSong) {
+        if (lastCleanedSong && lastCleanedCount > 0) {
+          var sampleStr = lastCleanedSamples.length ? '：' + lastCleanedSamples.join(' / ') : '';
           overviewBlocks.push({
             type: 'notice',
             tone: 'success',
+            text: '《' + lastCleanedSong + '》已净化 ' + lastCleanedCount + ' 行' + sampleStr
+          });
+        }
+
+        if (lastHitSong) {
+          overviewBlocks.push({
+            type: 'notice',
+            tone: 'info',
             text: '最近命中 AMLL 开源逐字词库：' + lastHitSong
           });
         }
 
         var coreBlocks = [
+          {
+            type: 'toggle',
+            id: 'enableIntroPurify',
+            label: '智能净化开头与结尾杂项信息',
+            sub: '自动剔除作词/作曲/编曲/录音混音母带、歌名-歌手标题行、影视主题曲头与版权水印',
+            value: Boolean(config.enableIntroPurify),
+            action: 'toggle'
+          },
+          {
+            type: 'toggle',
+            id: 'stripBackingParens',
+            label: '隐藏伴唱与男女声括号标注',
+            sub: '自动清理 (合) / (和声) / (伴唱) / (男) / (女) 等行内标注并保留逐字轴',
+            value: Boolean(config.stripBackingParens),
+            action: 'toggle'
+          },
           {
             type: 'toggle',
             id: 'enableAmllFetch',
@@ -953,10 +1094,10 @@ module.exports = defineMelunePlugin({
 
         return {
           displayMode: 'sheet',
-          subtitle: 'v2.2.0 · AMLL TTML 逐字增强 · 繁简互转 · 日语罗马音 / 粤语粤拼 · 自定义正则净化',
+          subtitle: 'v2.3.0 · 开头制作/版权净化 · AMLL 逐字增强 · 繁简互转 · 日语罗马音 / 粤拼 · 自定义正则',
           sections: [
-            { title: '增强统计', blocks: overviewBlocks },
-            { title: '逐字、繁简与注音引擎', blocks: coreBlocks },
+            { title: '净化与增强统计', blocks: overviewBlocks },
+            { title: '净化、逐字与注音引擎', blocks: coreBlocks },
             {
               blocks: [
                 {
@@ -1010,9 +1151,35 @@ module.exports = defineMelunePlugin({
 
       async onAction(action, payload) {
         var p = payload || {};
+        if (action === 'applyNow') {
+          triggerReloadCurrentLyrics();
+          ctx.ui.toast('已对当前歌曲重新执行歌词净化与增强');
+          ctx.ui.refreshPanel();
+          return;
+        }
+        if (action === 'resetStats') {
+          config = Object.assign({}, config, {
+            purifiedLines: 0,
+            purifiedSongs: 0,
+            amllHits: 0,
+            romajiHits: 0,
+            jyutpingHits: 0,
+            zhHits: 0,
+            regexHits: 0
+          });
+          lastCleanedSong = '';
+          lastCleanedCount = 0;
+          lastCleanedSamples = [];
+          await saveConfig();
+          ctx.ui.toast('已清零累计统计');
+          ctx.ui.refreshPanel();
+          return;
+        }
         if (
           action === 'toggle' &&
-          (p.id === 'enableAmllFetch' ||
+          (p.id === 'enableIntroPurify' ||
+            p.id === 'stripBackingParens' ||
+            p.id === 'enableAmllFetch' ||
             p.id === 'enableLyricProvider' ||
             p.id === 'autoRomaji' ||
             p.id === 'enableCustomRegex')
@@ -1021,7 +1188,8 @@ module.exports = defineMelunePlugin({
           next[p.id] = Boolean(p.value);
           config = Object.assign({}, config, next);
           await saveConfig();
-          ctx.ui.toast('已更新设置，切歌或重新进入歌词页立即生效');
+          triggerReloadCurrentLyrics();
+          ctx.ui.toast('已更新设置并立即应用到当前歌词');
           ctx.ui.refreshPanel();
           return;
         }
@@ -1030,6 +1198,7 @@ module.exports = defineMelunePlugin({
           if (zMode === 'off' || zMode === 't2s' || zMode === 's2t') {
             config = Object.assign({}, config, { zhConvertMode: zMode });
             await saveConfig();
+            triggerReloadCurrentLyrics();
             ctx.ui.toast(zMode === 't2s' ? '已开启歌词繁体转简体' : zMode === 's2t' ? '已开启歌词简体转繁体' : '已恢复歌词原字显示');
             ctx.ui.refreshPanel();
           }
@@ -1040,6 +1209,7 @@ module.exports = defineMelunePlugin({
           if (jMode === 'off' || jMode === 'auto' || jMode === 'always') {
             config = Object.assign({}, config, { jyutpingMode: jMode });
             await saveConfig();
+            triggerReloadCurrentLyrics();
             ctx.ui.toast(jMode === 'off' ? '已关闭粤拼注音' : jMode === 'always' ? '已设为全部中文启用粤拼' : '已开启粤语歌智能粤拼注音');
             ctx.ui.refreshPanel();
           }
@@ -1053,10 +1223,11 @@ module.exports = defineMelunePlugin({
             enableCustomRegex: res.rules.length > 0 ? true : config.enableCustomRegex
           });
           await saveConfig();
+          triggerReloadCurrentLyrics();
           ctx.ui.toast(
             res.errors.length
               ? '已保存，但存在格式警告：' + res.errors[0]
-              : '已保存 ' + res.rules.length + ' 条自定义净化规则'
+              : '已保存 ' + res.rules.length + ' 条自定义净化规则并立即生效'
           );
           ctx.ui.refreshPanel();
           return;
@@ -1068,7 +1239,8 @@ module.exports = defineMelunePlugin({
           });
           compileCustomRegexRules(DEFAULT_REGEX_PRESET);
           await saveConfig();
-          ctx.ui.toast('已载入常用净化正则模板并启用');
+          triggerReloadCurrentLyrics();
+          ctx.ui.toast('已载入常用净化正则模板并立即生效');
           ctx.ui.refreshPanel();
           return;
         }
@@ -1079,6 +1251,7 @@ module.exports = defineMelunePlugin({
           });
           compileCustomRegexRules('');
           await saveConfig();
+          triggerReloadCurrentLyrics();
           ctx.ui.toast('已清空自定义净化规则');
           ctx.ui.refreshPanel();
           return;
