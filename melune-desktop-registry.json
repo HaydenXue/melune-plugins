@@ -3,10 +3,40 @@
   "id": "haydenxue-melune-desktop-plugins",
   "name": "弥音 · MELUNE PC 桌面官方扩展源",
   "maintainer": "Hayden Xue (@HaydenXue)",
-  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含弥音接力、弥音一起听、私有曲库 (Navidrome/Jellyfin/WebDAV)、歌词增强 (AMLL 逐字与罗马音)、超清母版封面、全球开源电台与纯空壳自定义脚本适配器，全部附带 SHA-256 强制校验。",
+  "description": "面向 MELUNE PC 桌面版（melune-ext/v1）的纯净桌面扩展清单：含 AutoEQ 耳机发烧调音库、弥音接力、弥音一起听、私有曲库 (Navidrome/Jellyfin/WebDAV)、歌词增强 (AMLL 逐字与繁简注音)、超清母版封面与全球开源电台，全部附带 SHA-256 强制校验。",
   "homepage": "https://github.com/HaydenXue/melune-plugins",
-  "updatedAt": "2026-12-26",
+  "updatedAt": "2026-12-30",
   "plugins": [
+    {
+      "protocol": "melune-ext/v1",
+      "id": "melune-autoeq",
+      "name": "AutoEQ 耳机发烧调音库",
+      "version": "1.0.0",
+      "platforms": [
+        "android",
+        "ios",
+        "desktop"
+      ],
+      "author": "Hayden Xue (@HaydenXue)",
+      "license": "MIT",
+      "category": "utility",
+      "icon": "headphones",
+      "featured": true,
+      "presentation": "page",
+      "entrySurface": "home",
+      "tagline": "50 款主流耳机 / IEM / TWS 哈曼 2019 靶曲线 · 一键直写弥音 10 段 DSP 均衡器",
+      "description": "面向弥音 MELUNE v3 10 段 DSP 均衡器打造的官方旗舰耳机调音扩展：内置 50 款热门头戴、入耳 IEM 与真无线 TWS（Apple / Sony / Sennheiser / 水月雨 / 华为 / OPPO / 小米 / vivo / 三星 / HiFiMAN / 拜亚 / 铁三角 / AKG 等）基于 Harman 2019 目标频响整理的 10 段补偿曲线（31Hz–16kHz），支持品牌筛选、听感微调（哈曼标准 / 低频+2dB / 人声甜润 / 柔和耐听）、前级防削波增益与收藏历史，一键下发至弥音原生 DSP 引擎。",
+      "entry": "index.js",
+      "sha256": "51540b23974ada4d3a7f9812ebc34a9a344199fdac48fb48d3f4fb1cfdcaa117",
+      "minAppVersion": "2.8.0",
+      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-autoeq",
+      "permissions": [
+        "storage",
+        "ui.panel",
+        "audio.eq"
+      ],
+      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-autoeq/index.js"
+    },
     {
       "protocol": "melune-ext/v1",
       "id": "melune-connect",
@@ -73,7 +103,7 @@
       "protocol": "melune-ext/v1",
       "id": "melune-media-server",
       "name": "私有曲库",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "platforms": [
         "android",
         "ios",
@@ -87,9 +117,9 @@
       "presentation": "page",
       "entrySurface": "library",
       "tagline": "直连 Navidrome / Subsonic / Jellyfin / WebDAV · 原盘无损直通",
-      "description": "连接你自建的 OpenSubsonic / Navidrome、Jellyfin / Emby 或 WebDAV / Alist 私人音乐库，支持多服务器切换、专辑/歌手/歌单/目录浏览与全局搜索接入；默认原盘无损直出，完美搭配弥音 WASAPI / CoreAudio 独占与 USB DAC。",
+      "description": "连接你自建的 OpenSubsonic / Navidrome、Jellyfin / Emby 或 WebDAV / Alist 私人音乐库，支持多服务器切换、专辑/歌手/歌单/目录浏览与全局搜索接入；v1.1.0 全面适配 MELUNE v3 原生音质徽标、候选源名称、单对象 Subsonic 容错与密文输入，默认原盘无损直出。",
       "entry": "index.js",
-      "sha256": "74ea18d268febdd924e2e3778d94cd796cd26d9a663be69b64589cff6dae1b92",
+      "sha256": "58609620ccfb4bff9c8b278f1b65bb28c5f337cd9da36d9e3faaf597f8eb8635",
       "minAppVersion": "2.8.5",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-media-server",
       "permissions": [
@@ -105,44 +135,12 @@
       "protocol": "melune-ext/v1",
       "schemaVersion": 2,
       "v2Capabilities": [
-        "audio.resolver",
-        "audio.diagnostics",
+        "lyrics.filter",
         "lyrics.provider"
       ],
-      "id": "melune-lx-source-adapter",
-      "name": "自定音源",
-      "version": "2.0.0",
-      "platforms": [
-        "android",
-        "ios",
-        "desktop"
-      ],
-      "author": "Hayden Xue (@HaydenXue)",
-      "license": "MIT",
-      "category": "audio",
-      "icon": "code",
-      "featured": false,
-      "presentation": "page",
-      "entrySurface": "library",
-      "tagline": "纯空壳通用适配层 v2 · 兼容 LX v2 / MusicFree / HTTP API · 音轨与歌词双适配 · 零内置源",
-      "description": "纯空壳扩展运行时 v2.0.0：不内置、不分发任何第三方脚本或音频接口。全面升级三大协议兼容（LX-Music v2、MusicFree JS 插件沙箱、通用 HTTP 自定义 API JSON 规则），新增纯 JS RFC 1950/1951 zlib 解压、完整防盗链 headers 透传修复 403 播放失败，并原生接入弥音歌词瀑布流（ctx.registerLyricProvider）支持自定义源直出原词/译文/罗马音。",
-      "entry": "index.js",
-      "sha256": "e245bd18a510ee3f992d8ffadc599491505f0818e811c79bb8be96977579261e",
-      "minAppVersion": "2.9.0-beta.3",
-      "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lx-source-adapter",
-      "permissions": [
-        "network",
-        "storage",
-        "audio.resolver",
-        "ui.panel"
-      ],
-      "downloadUrl": "https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/plugins/melune-lx-source-adapter/index.js"
-    },
-    {
-      "protocol": "melune-ext/v1",
       "id": "melune-lyric-cleaner",
-      "name": "歌词增强 · AMLL 逐字与罗马音",
-      "version": "2.1.0",
+      "name": "歌词增强 · AMLL 逐字与繁简注音",
+      "version": "2.2.0",
       "platforms": [
         "android",
         "ios",
@@ -155,10 +153,10 @@
       "featured": true,
       "presentation": "sheet",
       "entrySurface": "none",
-      "tagline": "AMLL 开源逐字 TTML 歌词 · 双语翻译与日语假名罗马音自动补全",
-      "description": "专注于开源 AMLL TTML 逐字歌词与日语罗马音的官方歌词增强引擎：当原歌词缺少逐字时间轴时，自动拉取 GitHub MIT 开源 amll-ttml-db 人工校对逐字歌词与双语翻译，并为缺少音译的日语假名歌词自动补全轻量罗马音。（首尾制作人员信息过滤已原生内置于弥音核心，本扩展不再重复拦截）",
+      "tagline": "AMLL 逐字 TTML · 繁简中文互转 · 日语罗马音 / 粤语粤拼注音 · 自定义正则净化",
+      "description": "MELUNE v3 全面适配的官方歌词增强引擎：支持 GitHub MIT 开源 amll-ttml-db 逐字歌词与双语翻译直拉（同时接入 provideLyrics 与 filterLyrics 双通道，KRC 逐字轴无损透传）、内置离线繁简中文互转、日语假名轻量罗马音与粤语常用字粤拼注音自动补全，以及可视化自定义正则净化规则。",
       "entry": "index.js",
-      "sha256": "b473cebd246383ea07c7a95ea8450b147cfb4688dfbf7a52ee1d3f8b3ae4ad0c",
+      "sha256": "33588aa9d9628622475b3abd44c1b101210d3fa71c1b04f4ea53d147595b1c72",
       "minAppVersion": "2.5.0",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-lyric-cleaner",
       "permissions": [
@@ -214,7 +212,7 @@
       ],
       "id": "melune-radio-ambience",
       "name": "全球开源电台与白噪音",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "platforms": [
         "android",
         "ios",
@@ -228,9 +226,9 @@
       "presentation": "page",
       "entrySurface": "library",
       "tagline": "全球免费开源网络电台（Lo-Fi / 白噪音 / 爵士 / 古典 / 华语 / 日音）一键直听 · 独立电台工作区",
-      "description": "接入完全开源免费的 Radio Browser 全球电台目录：免登录、零广告直听全球高质量网络音乐电台（Lo-Fi 专注、白噪音氛围、爵士、古典、日音与华语电台）。v1.1.0 升级支持独立电台工作区（主页频道、收藏电台曲库、分类频道直读、热门标签与实时直播电台检索），同时完全向下兼容 v2.9 面板与直播流解析。",
+      "description": "接入完全开源免费的 Radio Browser 全球电台目录：免登录、零广告直听全球高质量网络音乐电台（Lo-Fi 专注、白噪音氛围、爵士、古典、日音与华语电台）。v1.2.0 全面适配 MELUNE v3 直播流标识（isLiveStream / LIVE 徽标）、新增「我的收藏」快捷筛选与多镜像容错切换，同时完全向下兼容 v2.9 面板与独立电台工作区。",
       "entry": "index.js",
-      "sha256": "5e358ec50eb4eba0d00bd0afa5ea69c48553f3d9298f77f34ab618a55a253e0b",
+      "sha256": "9e868bae16fc1dad2e1514767c402bcb537bd73f8ee8e62c8b634c63db7c77a7",
       "minAppVersion": "2.8.0",
       "homepage": "https://github.com/HaydenXue/melune-plugins/tree/main/plugins/melune-radio-ambience",
       "permissions": [

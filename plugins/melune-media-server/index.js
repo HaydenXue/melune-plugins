@@ -1,4 +1,4 @@
-// melune-media-server v1.0.0 (melune-ext/v1)
+// melune-media-server v1.1.0 (melune-ext/v1, MELUNE v3 & v2.9)
 // Official Hi-Fi Personal Music Library Extension for MELUNE:
 // - OpenSubsonic / Navidrome (salted MD5 token auth, albums, playlists, artists, search3, raw lossless stream)
 // - Jellyfin / Emby (API Key or Username/Password auth, albums, playlists, artists, search, static lossless stream)
@@ -432,19 +432,31 @@ module.exports = defineMelunePlugin({
       return subsonicUrl(srv, 'stream', extra);
     }
 
+    function toArray(val) {
+      if (Array.isArray(val)) return val;
+      if (val && typeof val === 'object') return [val];
+      return [];
+    }
+
     function normalizeSubsonicSong(srv, item) {
       if (!item || !item.id) return null;
       var suffix = String(item.suffix || '').toLowerCase();
       var q = inferQuality(suffix, item.bitRate, item.bitDepth, item.samplingRate);
+      var dur = Number(item.duration || 0);
+      var msrvId = 'msrv:' + srv.id + ':sub:' + encodeURIComponent(String(item.id));
       return {
-        id: 'msrv:' + srv.id + ':sub:' + encodeURIComponent(String(item.id)),
+        id: msrvId,
         hash: '',
         title: String(item.title || '未知曲目'),
         artist: String(item.artist || '未知歌手'),
         album: String(item.album || ''),
-        duration: Number(item.duration || 0),
+        duration: dur,
+        durationSec: dur,
+        fileFormat: suffix ? suffix.toUpperCase() : (q === 'flac' || q === 'high' ? 'FLAC' : 'MP3'),
         coverUrl: subsonicCover(srv, item.coverArt || item.albumId || item.id),
         sourcePluginId: 'melune-media-server',
+        sourcePlatform: 'media-server',
+        extra: { msrvId: msrvId, serverId: srv.id, proto: 'sub' },
         _msrvQuality: q,
         _msrvBadge: qualityBadge(q, suffix, item.bitRate),
       };
@@ -456,7 +468,7 @@ module.exports = defineMelunePlugin({
       return (
         'MediaBrowser Client="MELUNE", Device="MELUNE", DeviceId="melune-' +
         String(srv.id || 'client') +
-        '", Version="1.0.0"' +
+        '", Version="1.1.0"' +
         tokenPart
       );
     }
@@ -564,15 +576,20 @@ module.exports = defineMelunePlugin({
       var br = ms && ms.Bitrate ? Math.round(Number(ms.Bitrate) / 1000) : 0;
       var q = inferQuality(container, br, 0, 0);
       var imgId = item.ImageTags && item.ImageTags.Primary ? item.Id : item.AlbumId || item.Id;
+      var msrvId = 'msrv:' + srv.id + ':jf:' + encodeURIComponent(String(item.Id));
       return {
-        id: 'msrv:' + srv.id + ':jf:' + encodeURIComponent(String(item.Id)),
+        id: msrvId,
         hash: '',
         title: String(item.Name || '未知曲目'),
         artist: String(artists),
         album: String(item.Album || ''),
         duration: dur,
+        durationSec: dur,
+        fileFormat: container ? String(container).toUpperCase() : (q === 'flac' || q === 'high' ? 'FLAC' : 'MP3'),
         coverUrl: jellyfinCover(srv, imgId),
         sourcePluginId: 'melune-media-server',
+        sourcePlatform: 'media-server',
+        extra: { msrvId: msrvId, serverId: srv.id, proto: 'jf' },
         _msrvQuality: q,
         _msrvBadge: qualityBadge(q, container, br),
       };
@@ -682,15 +699,20 @@ module.exports = defineMelunePlugin({
       var tracks = files.map(function (f) {
         var meta = parseAudioFilename(f.name, folderTitle);
         var q = LOSSLESS_EXT_RE.test(f.name) ? 'flac' : '320';
+        var msrvId = 'msrv:' + srv.id + ':dav:' + encodeURIComponent(f.relPath);
         return {
-          id: 'msrv:' + srv.id + ':dav:' + encodeURIComponent(f.relPath),
+          id: msrvId,
           hash: '',
           title: meta.title,
           artist: meta.artist,
           album: meta.album,
           duration: 0,
+          durationSec: 0,
+          fileFormat: meta.ext ? meta.ext.toUpperCase() : 'AUDIO',
           coverUrl: coverUrl,
           sourcePluginId: 'melune-media-server',
+          sourcePlatform: 'media-server',
+          extra: { msrvId: msrvId, serverId: srv.id, proto: 'dav' },
           _msrvQuality: q,
           _msrvBadge: qualityBadge(q, meta.ext, 0),
         };
@@ -793,7 +815,7 @@ module.exports = defineMelunePlugin({
         } else if (srv.type === 'subsonic') {
           if (browseKind === 'albums') {
             var albRes = await subsonicCall(srv, 'getAlbumList2', { type: albumSort, size: 36 });
-            var rawAlbs = (albRes.albumList2 && albRes.albumList2.album) || [];
+            var rawAlbs = toArray(albRes.albumList2 && albRes.albumList2.album);
             albumsList = rawAlbs.map(function (a) {
               return {
                 id: String(a.id),
@@ -805,7 +827,7 @@ module.exports = defineMelunePlugin({
             });
           } else if (browseKind === 'playlists') {
             var plRes = await subsonicCall(srv, 'getPlaylists');
-            var rawPls = (plRes.playlists && plRes.playlists.playlist) || [];
+            var rawPls = toArray(plRes.playlists && plRes.playlists.playlist);
             playlistsList = rawPls.map(function (p) {
               return {
                 id: String(p.id),
@@ -817,10 +839,10 @@ module.exports = defineMelunePlugin({
             });
           } else {
             var artRes = await subsonicCall(srv, 'getArtists');
-            var indexes = (artRes.artists && artRes.artists.index) || [];
+            var indexes = toArray(artRes.artists && artRes.artists.index);
             var arts = [];
             for (var ix = 0; ix < indexes.length; ix += 1) {
-              var arr = (indexes[ix] && indexes[ix].artist) || [];
+              var arr = toArray(indexes[ix] && indexes[ix].artist);
               for (var j = 0; j < arr.length; j += 1) {
                 var ar = arr[j];
                 arts.push({
@@ -898,7 +920,7 @@ module.exports = defineMelunePlugin({
           if (kind === 'album') {
             var r1 = await subsonicCall(srv, 'getAlbum', { id: id });
             var alb = r1.album || {};
-            var tracks1 = (alb.song || []).map(function (s) { return normalizeSubsonicSong(srv, s); }).filter(Boolean);
+            var tracks1 = toArray(alb.song).map(function (s) { return normalizeSubsonicSong(srv, s); }).filter(Boolean);
             detailView = {
               kind: 'album',
               title: alb.name || title,
@@ -910,7 +932,7 @@ module.exports = defineMelunePlugin({
           } else if (kind === 'playlist') {
             var r2 = await subsonicCall(srv, 'getPlaylist', { id: id });
             var pl = r2.playlist || {};
-            var tracks2 = (pl.entry || []).map(function (s) { return normalizeSubsonicSong(srv, s); }).filter(Boolean);
+            var tracks2 = toArray(pl.entry).map(function (s) { return normalizeSubsonicSong(srv, s); }).filter(Boolean);
             detailView = {
               kind: 'playlist',
               title: pl.name || title,
@@ -922,7 +944,7 @@ module.exports = defineMelunePlugin({
           } else if (kind === 'artist') {
             var r3 = await subsonicCall(srv, 'getArtist', { id: id });
             var ar = r3.artist || {};
-            var arAlbs = (ar.album || []).map(function (a) {
+            var arAlbs = toArray(ar.album).map(function (a) {
               return {
                 id: String(a.id),
                 title: String(a.name || '未知专辑'),
@@ -1008,7 +1030,7 @@ module.exports = defineMelunePlugin({
 
       if (srv.type === 'subsonic') {
         var r = await subsonicCall(srv, 'search3', { query: kw, songCount: maxCount, albumCount: 0, artistCount: 0 });
-        var raw = (r.searchResult3 && r.searchResult3.song) || [];
+        var raw = toArray(r.searchResult3 && r.searchResult3.song);
         return raw.map(function (s) { return normalizeSubsonicSong(srv, s); }).filter(Boolean);
       }
 
@@ -1097,20 +1119,22 @@ module.exports = defineMelunePlugin({
       id: 'melune-media-server',
       label: '私有曲库 (NAS)',
       async searchCandidates(song) {
-        var rawId = String((song && song.id) || '');
+        var rawId = String((song && (song.id || (song.extra && song.extra.msrvId))) || '');
         if (rawId.indexOf('msrv:') === 0) {
           return [
             {
               id: 'external:msrv:' + rawId,
               channel: 'external',
               channelLabel: '私有曲库直通',
+              sourceName: '私有曲库 · 原盘直通',
               provider: 'custom',
               sourcePlatform: 'media-server',
               externalId: rawId,
               title: (song && song.title) || '',
               artist: (song && song.artist) || '',
               album: (song && song.album) || '',
-              duration: (song && song.duration) || 0,
+              duration: (song && (song.duration || song.durationSec)) || 0,
+              durationSec: (song && (song.duration || song.durationSec)) || 0,
               quality: prefs.rawLossless && !prefs.mobileTranscode320 ? 'flac' : '320',
               score: 1,
             },
@@ -1141,6 +1165,7 @@ module.exports = defineMelunePlugin({
             id: 'external:msrv:' + h.id,
             channel: 'external',
             channelLabel: (srv.name || '私有曲库') + ' · 无损',
+            sourceName: (srv.name || '私有曲库') + ' · 无损',
             provider: 'custom',
             sourcePlatform: 'media-server',
             externalId: h.id,
@@ -1148,6 +1173,7 @@ module.exports = defineMelunePlugin({
             artist: h.artist,
             album: h.album,
             duration: h.duration,
+            durationSec: h.duration,
             quality: h._msrvQuality || 'flac',
             score: Math.min(1, Number(score.toFixed(3))),
           });
@@ -1159,7 +1185,7 @@ module.exports = defineMelunePlugin({
         return resolveByMsrvId(cand.externalId);
       },
       async resolveFallback(song) {
-        var rawId = String((song && song.id) || '');
+        var rawId = String((song && (song.id || (song.extra && song.extra.msrvId))) || '');
         if (rawId.indexOf('msrv:') === 0) {
           return resolveByMsrvId(rawId);
         }
@@ -1640,6 +1666,7 @@ module.exports = defineMelunePlugin({
               label: (draft.type === 'jellyfin' ? '密码（用 API Key 时可留空）' : '密码') + (draft.password ? '（已填）' : ''),
               placeholder: '输入密码（仅保存在本地插件沙盒）',
               value: draft.password,
+              password: true,
               submitLabel: '确认',
               action: 'setDraftPass',
             },
@@ -1652,6 +1679,7 @@ module.exports = defineMelunePlugin({
               label: 'API Key（可选，与用户名密码二选一）' + (draft.apiKey ? '（已填）' : ''),
               placeholder: 'Jellyfin 控制台 -> API 密钥',
               value: draft.apiKey,
+              password: true,
               submitLabel: '确认',
               action: 'setDraftApiKey',
             });

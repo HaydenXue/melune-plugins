@@ -1,5 +1,5 @@
-// melune-radio-ambience v1.1.0 (melune-ext/v1 + schemaVersion 2, strict ES2019)
-// Open-source Radio Browser global music stations & ambient focus streams with full v2 workspace support.
+// melune-radio-ambience v1.2.0 (melune-ext/v1 + schemaVersion 2, strict ES2019)
+// Open-source Radio Browser global music stations & ambient focus streams with full v2/v3 compatibility.
 
 module.exports = defineMelunePlugin({
   async setup(ctx) {
@@ -9,14 +9,16 @@ module.exports = defineMelunePlugin({
     var API_HOSTS = [
       'https://de1.api.radio-browser.info',
       'https://at1.api.radio-browser.info',
-      'https://nl1.api.radio-browser.info'
+      'https://nl1.api.radio-browser.info',
+      'https://fi1.api.radio-browser.info'
     ];
     var RADIO_HEADERS = {
-      'User-Agent': 'MELUNE-Radio/1.1',
+      'User-Agent': 'MELUNE-Radio/1.2',
       'Icy-MetaData': '1'
     };
     var STORAGE_CACHE_KEY = 'radio_ambience.url_cache.v1';
     var STORAGE_FAVS_KEY = 'radio_ambience.favorites.v1';
+    var STORAGE_PREF_KEY = 'radio_ambience.prefs.v1';
     var MAX_URL_CACHE = 200;
 
     var GENRES = [
@@ -64,11 +66,20 @@ module.exports = defineMelunePlugin({
       if (Array.isArray(savedFavs)) {
         favoriteStations = savedFavs.filter(function (s) {
           return Boolean(s && s.id && s.title);
+        }).map(function (s) {
+          return Object.assign({}, s, { isLiveStream: true, isLive: true, duration: 0, durationSec: 0, fileFormat: 'LIVE' });
         });
       }
     } catch (_e2) {
       favoriteStations = [];
     }
+
+    try {
+      var savedPref = await ctx.storage.get(STORAGE_PREF_KEY, null);
+      if (savedPref && savedPref.activeGenre) {
+        activeGenre = String(savedPref.activeGenre);
+      }
+    } catch (_e3) {}
 
     function safeLog(level, message) {
       try {
@@ -161,9 +172,9 @@ module.exports = defineMelunePlugin({
           var res = await ctx.http.request({
             url: API_HOSTS[i] + path,
             method: 'GET',
-            headers: { 'User-Agent': 'MELUNE-Radio/1.1' },
-            connectTimeoutMs: 6000,
-            readTimeoutMs: 10000
+            headers: { 'User-Agent': 'MELUNE-Radio/1.2', Accept: 'application/json' },
+            connectTimeoutMs: 4500,
+            readTimeoutMs: 9000
           });
           if (res && res.status >= 200 && res.status < 300) {
             return JSON.parse(res.body || '[]');
@@ -180,8 +191,8 @@ module.exports = defineMelunePlugin({
         var res = await ctx.http.request({
           url: m3uUrl,
           method: 'GET',
-          headers: { 'User-Agent': 'MELUNE-Radio/1.1', Accept: '*/*' },
-          connectTimeoutMs: 5000,
+          headers: { 'User-Agent': 'MELUNE-Radio/1.2', Accept: '*/*' },
+          connectTimeoutMs: 4500,
           readTimeoutMs: 8000
         });
         if (!res || res.status < 200 || res.status >= 400 || !res.body) {
@@ -235,17 +246,24 @@ module.exports = defineMelunePlugin({
       stationUrlById[songId] = url;
       if (uuid) stationUrlById[uuid] = url;
 
+      var rawFavicon = String(st.favicon || '').trim();
+      var safeCover = /^https?:\/\//i.test(rawFavicon) ? rawFavicon.replace(/^http:\/\//i, 'https://') : '';
+
       return {
         id: songId,
         hash: '',
         title: String(st.name || 'Live Radio').trim(),
         artist: (st.countrycode ? '[' + st.countrycode + '] ' : '') + (br > 0 ? br + 'kbps ' : '') + (tags || 'Live Stream'),
         album: '全球网络电台',
-        coverUrl: String(st.favicon || '').replace(/^http:\/\//i, 'https://'),
+        coverUrl: safeCover,
         duration: 0,
+        durationSec: 0,
+        fileFormat: 'LIVE',
         isLiveStream: true,
+        isLive: true,
         lyricsMode: 'unsupported',
         resolvedUrl: url,
+        streamHeaders: RADIO_HEADERS,
         sourcePluginId: PLUGIN_ID,
         sourcePlatform: 'radio',
         sourceTrackId: uuid,
@@ -400,6 +418,7 @@ module.exports = defineMelunePlugin({
           return {
             url: streamUrl,
             quality: '320',
+            isLiveStream: true,
             sourceTag: '开源电台 · 直播',
             headers: RADIO_HEADERS
           };
@@ -631,6 +650,20 @@ module.exports = defineMelunePlugin({
         return { text: 'Radio Browser', tone: 'muted' };
       },
       async render() {
+        var showingFavs = !keyword && activeGenre === 'favorites';
+        var displayList = showingFavs ? favoriteStations : stations;
+        var chipItems = GENRES.map(function (g) {
+          return { id: 'rd-' + g.id, label: g.label, active: !keyword && activeGenre === g.id, action: 'pickGenre', payload: { genre: g.id } };
+        });
+        chipItems.unshift({
+          id: 'rd-favorites',
+          label: '我的收藏',
+          count: favoriteStations.length || undefined,
+          active: showingFavs,
+          action: 'pickGenre',
+          payload: { genre: 'favorites' }
+        });
+
         var sections = [
           {
             blocks: [
@@ -638,14 +671,14 @@ module.exports = defineMelunePlugin({
                 type: 'compact-header',
                 title: '全球开源电台 & 专注白噪音',
                 subtitle: 'Radio Browser 开源目录 · 零广告 24 小时直播流 · 已收藏 ' + favoriteStations.length + ' 频道',
-                primaryAction: { label: '保存当前列表到本地歌单', action: 'saveLocal', disabled: !stations.length },
-                secondaryAction: favoriteStations.length ? { label: '播收藏 (' + favoriteStations.length + ')', action: 'playFavs' } : undefined
+                badge: 'LIVE',
+                tone: 'teal',
+                primaryAction: { label: '保存列表到本地歌单', action: 'saveLocal', disabled: !displayList.length },
+                secondaryAction: favoriteStations.length ? { label: '播收藏 (' + favoriteStations.length + ')', action: 'playFavs' } : { label: '刷新', action: 'refreshCur' }
               },
               {
                 type: 'filter-chips',
-                items: GENRES.map(function (g) {
-                  return { id: 'rd-' + g.id, label: g.label, active: !keyword && activeGenre === g.id, action: 'pickGenre', payload: { genre: g.id } };
-                })
+                items: chipItems
               },
               {
                 type: 'search-bar',
@@ -658,22 +691,24 @@ module.exports = defineMelunePlugin({
               },
               {
                 type: 'track-list',
-                emptyText: loading ? '正在连接全球电台目录…' : '暂无电台，点击流派标签加载',
-                items: stations.map(function (s, idx) {
+                emptyText: showingFavs
+                  ? '暂无收藏电台，在其他流派列表中点击右侧「收藏」即可加入'
+                  : (loading ? '正在连接全球电台目录…' : '暂无电台，点击流派标签加载'),
+                items: displayList.map(function (s, idx) {
                   var faved = isFavoriteId(s.id);
                   return {
                     id: s.id,
                     title: s.title,
                     artist: s.artist,
                     coverUrl: s.coverUrl,
-                    badge: faved ? '已收藏' : undefined,
-                    badgeTone: faved ? 'accent' : undefined,
+                    badge: faved ? '已收藏 · LIVE' : 'LIVE',
+                    badgeTone: faved ? 'accent' : 'success',
                     action: 'playAt',
-                    payload: { index: idx },
+                    payload: { index: idx, fromFavs: showingFavs },
                     secondaryAction: {
                       label: faved ? '取消收藏' : '收藏',
                       action: 'toggleFavAt',
-                      payload: { index: idx }
+                      payload: { index: idx, fromFavs: showingFavs }
                     }
                   };
                 })
@@ -690,22 +725,43 @@ module.exports = defineMelunePlugin({
         if (action === 'pickGenre' && payload && payload.genre) {
           keyword = '';
           activeGenre = String(payload.genre);
-          await loadStations(activeGenre, false);
+          void ctx.storage.set(STORAGE_PREF_KEY, { activeGenre: activeGenre }).catch(function () {});
+          if (activeGenre === 'favorites') {
+            ctx.ui.refreshPanel();
+          } else {
+            await loadStations(activeGenre, false);
+          }
+          return;
+        }
+        if (action === 'refreshCur') {
+          if (keyword) {
+            await loadStations(keyword, true);
+          } else if (activeGenre !== 'favorites') {
+            delete genreCache[activeGenre];
+            await loadStations(activeGenre, false);
+          }
           return;
         }
         if (action === 'runSearch') {
-          keyword = String((payload && payload.value) || '').trim();
+          keyword = String((payload && (payload.value || payload.query)) || '').trim();
           if (!keyword) return;
           await loadStations(keyword, true);
           return;
         }
         if (action === 'clearSearch') {
           keyword = '';
-          await loadStations(activeGenre, false);
+          if (activeGenre === 'favorites') {
+            ctx.ui.refreshPanel();
+          } else {
+            await loadStations(activeGenre, false);
+          }
           return;
         }
-        if (action === 'playAt' && stations.length) {
-          await ctx.player.playTracks(stations, Number(payload && payload.index) || 0);
+        if (action === 'playAt') {
+          var playList = (payload && payload.fromFavs) ? favoriteStations : stations;
+          if (playList.length) {
+            await ctx.player.playTracks(playList, Number(payload && payload.index) || 0);
+          }
           return;
         }
         if (action === 'playFavs' && favoriteStations.length) {
@@ -713,7 +769,8 @@ module.exports = defineMelunePlugin({
           return;
         }
         if (action === 'toggleFavAt' && payload && typeof payload.index === 'number') {
-          var target = stations[payload.index];
+          var listRef = payload.fromFavs ? favoriteStations : stations;
+          var target = listRef[payload.index];
           if (target) {
             var added = await toggleFavoriteStation(target);
             ctx.ui.toast(added ? '已加入收藏电台' : '已取消收藏');
@@ -721,18 +778,25 @@ module.exports = defineMelunePlugin({
           }
           return;
         }
-        if (action === 'saveLocal' && stations.length && ctx.localPlaylists) {
-          var title = keyword ? '网络电台 · ' + keyword : '全球电台 · ' + activeGenre.toUpperCase();
-          var pl = await ctx.localPlaylists.create(title, '由全球开源电台与白噪音插件导入');
+        if (action === 'saveLocal' && ctx.localPlaylists) {
+          var saveList = (!keyword && activeGenre === 'favorites') ? favoriteStations : stations;
+          if (!saveList.length) return;
+          var title = keyword ? '网络电台 · ' + keyword : (activeGenre === 'favorites' ? '我的收藏电台' : '全球电台 · ' + activeGenre.toUpperCase());
+          var pl = await ctx.localPlaylists.create(title, {
+            intro: '由全球开源电台与白噪音插件导入',
+            description: '由全球开源电台与白噪音插件导入'
+          });
           if (pl && pl.id) {
-            var addedCount = await ctx.localPlaylists.addTracks(pl.id, stations.slice(0, 20));
-            var count = typeof addedCount === 'number' ? addedCount : (addedCount && typeof addedCount.added === 'number' ? addedCount.added : Math.min(20, stations.length));
+            var addedCount = await ctx.localPlaylists.addTracks(pl.id, saveList.slice(0, 20));
+            var count = typeof addedCount === 'number' ? addedCount : (addedCount && typeof addedCount.added === 'number' ? addedCount.added : Math.min(20, saveList.length));
             ctx.ui.toast('已保存 ' + count + ' 个电台到本地混合歌单');
           }
         }
       }
     });
 
-    void loadStations(activeGenre, false);
+    if (activeGenre !== 'favorites') {
+      void loadStations(activeGenre, false);
+    }
   }
 });
